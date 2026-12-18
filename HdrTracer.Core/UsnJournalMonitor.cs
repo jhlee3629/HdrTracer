@@ -12,6 +12,19 @@ public sealed class UsnJournalMonitor : IDisposable
     private readonly ulong _journalId;
     private readonly CancellationTokenSource _cts = new();
     private Thread? _thread;
+    private volatile uint _nativeThreadId;
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenThread(uint access, bool inherit, uint threadId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CancelSynchronousIo(IntPtr thread);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
     private long _nextUsn;
     public long CurrentUsn => Interlocked.Read(ref _nextUsn);
     public ulong JournalId => _journalId;
@@ -22,11 +35,13 @@ public sealed class UsnJournalMonitor : IDisposable
     public long EntriesRenamed;
 
     public event Action? IndexChanged;
+    public event Action? MetadataChanged;
+    private bool _metaTouched;
 
     private bool _supported = true;
     public bool IsSupported => _supported;
 
-    public UsnJournalMonitor(FileIndex index, string driveLetter)
+    public UsnJournalMonitor(FileIndex index, string driveLetter, long resumeUsn = 0, ulong resumeJournalId = 0)
     {
         _index = index;
         _driveLetter = driveLetter;
@@ -60,7 +75,10 @@ public sealed class UsnJournalMonitor : IDisposable
         }
 
         _journalId = data.UsnJournalID;
-        _nextUsn = data.NextUsn;
+        _nextUsn = resumeUsn > 0 && resumeJournalId == data.UsnJournalID
+                   && resumeUsn >= data.LowestValidUsn && resumeUsn <= data.NextUsn
+            ? resumeUsn
+            : data.NextUsn;
     }
 
     public void Start()
@@ -75,6 +93,7 @@ public sealed class UsnJournalMonitor : IDisposable
         const int BufferSize = 64 * 1024;
         var buffer = new byte[BufferSize];
         var token = _cts.Token;
+        _nativeThreadId = GetCurrentThreadId();
 
         while (!token.IsCancellationRequested)
         {
@@ -129,9 +148,18 @@ public sealed class UsnJournalMonitor : IDisposable
                 _nextUsn = newNextUsn;
 
                 if (anyChange) IndexChanged?.Invoke();
+                if (_metaTouched)
+                {
+                    _metaTouched = false;
+                    MetadataChanged?.Invoke();
+                }
             }
         }
     }
+
+    private const uint MetadataReasons = 0x1 | 0x2 | 0x4 | 0x8000 | Native.USN_REASON_FILE_CREATE;
+    private const uint HardLinkChange = 0x00010000;
+    private const uint BasicInfoChange = 0x00008000;
 
     private unsafe bool ProcessRecord(Native.USN_RECORD_V2* rec, byte* recStart)
     {
@@ -167,6 +195,29 @@ public sealed class UsnJournalMonitor : IDisposable
                 EntriesAdded++;
                 changed = true;
             }
+            else if ((reason & HardLinkChange) != 0)
+            {
+                if (_index.ApplyHardLinkChange(namePtr, nameLen,
+                        rec->FileReferenceNumber, rec->ParentFileReferenceNumber))
+                    changed = true;
+            }
+
+            if ((reason & Native.USN_REASON_FILE_DELETE) == 0 && (reason & BasicInfoChange) != 0
+                && _index.ApplyHiddenSystem(rec->FileReferenceNumber,
+                       (rec->FileAttributes & 0x2) != 0 && (rec->FileAttributes & 0x4) != 0))
+                changed = true;
+
+            if ((reason & Native.USN_REASON_FILE_DELETE) == 0 && (reason & MetadataReasons) != 0)
+            {
+                _index.RefreshMetadataByMftRef(rec->FileReferenceNumber);
+                _metaTouched = true;
+            }
+
+            if (changed)
+            {
+                _index.RefreshMetadataByMftRef(rec->ParentFileReferenceNumber);
+                _metaTouched = true;
+            }
         }
         EventsProcessed++;
         return changed;
@@ -175,7 +226,24 @@ public sealed class UsnJournalMonitor : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
-        _thread?.Join(TimeSpan.FromSeconds(2));
+        var thread = _thread;
+        if (thread is not null)
+        {
+            IntPtr th = _nativeThreadId != 0 ? OpenThread(0x0001, false, _nativeThreadId) : IntPtr.Zero;
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (thread.IsAlive && sw.ElapsedMilliseconds < 2000)
+                {
+                    if (th != IntPtr.Zero) CancelSynchronousIo(th);
+                    thread.Join(20);
+                }
+            }
+            finally
+            {
+                if (th != IntPtr.Zero) CloseHandle(th);
+            }
+        }
         if (!_handle.IsInvalid && !_handle.IsClosed)
             _handle.Dispose();
         _cts.Dispose();

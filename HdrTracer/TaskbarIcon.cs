@@ -39,7 +39,7 @@ public partial class MainWindow
     private void AttachTaskbarIconHook()
     {
         if (_taskbarIconHookAttached) return;
-        if (PresentationSource.FromVisual(this) is not System.Windows.Interop.HwndSource src) return;
+        if (System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle) is not System.Windows.Interop.HwndSource src) return;
 
         src.AddHook(TaskbarIconRestoreHook);
         _taskbarIconHookAttached = true;

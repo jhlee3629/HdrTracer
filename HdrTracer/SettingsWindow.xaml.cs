@@ -15,6 +15,8 @@ public partial class SettingsWindow : Window
     private readonly bool _initialAutoStart;
     private readonly string _initialExcluded;
     private readonly bool _initialHotkey;
+    private readonly bool _initialTray;
+    private readonly bool _initialRestoreSearch;
 
     public bool HotkeyChanged { get; private set; }
 
@@ -38,6 +40,14 @@ public partial class SettingsWindow : Window
         HiddenSystemCheckBox.IsChecked = settings.ShowHiddenSystemItems;
 
         ApplyTexts();
+
+        _initialTray = settings.MinimizeToTrayOnClose;
+        _initialRestoreSearch = settings.RestoreLastSearch;
+        TrayCheckBox.Click          += (_, _) => ShowToggleNotice(TrayCheckBox, _initialTray, "tray");
+        HiddenSystemCheckBox.Click  += (_, _) => ShowToggleNotice(HiddenSystemCheckBox, _initialShowHidden, "hidden");
+        AutoStartCheckBox.Click     += (_, _) => ShowToggleNotice(AutoStartCheckBox, _initialAutoStart, "autostart");
+        HotkeyCheckBox.Click        += (_, _) => ShowToggleNotice(HotkeyCheckBox, _initialHotkey, "hotkey");
+        RestoreSearchCheckBox.Click += (_, _) => ShowToggleNotice(RestoreSearchCheckBox, _initialRestoreSearch, "restore");
 
         PreviewKeyDown += (_, e) =>
         {
@@ -85,6 +95,13 @@ public partial class SettingsWindow : Window
             StatusText.Text = Loc.T("settings.usbOff");
         else
             StatusText.Text = Loc.T(newValue ? "settings.usbKeepOn" : "settings.usbKeepOff");
+    }
+
+    private void ShowToggleNotice(System.Windows.Controls.CheckBox box, bool initial, string key)
+    {
+        bool value = box.IsChecked ?? false;
+        string state = value == initial ? (value ? "KeepOn" : "KeepOff") : (value ? "On" : "Off");
+        StatusText.Text = Loc.T("settings." + key + state);
     }
 
     private static string NormalizeExcluded(string raw)

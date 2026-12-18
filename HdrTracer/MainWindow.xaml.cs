@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _searchCts;
     private long _searchSequence;
     private const int MaxDisplayResults = 1_000_000;
+    private bool _resultsCapped;
 
     private bool _contextMenuOpen;
 
@@ -42,9 +43,11 @@ public partial class MainWindow : Window
     private enum SortColumn { Drive, Name, Path, Size, Date, Kind }
     private SortColumn _sortColumn = SortColumn.Name;
     private bool _sortAscending = true; 
+    private int _sortVersion;
     private readonly List<MetadataPreloader> _preloaders = new();
     
     private readonly Dictionary<string, (ulong JournalId, uint VolumeSerial)> _cacheMeta = new();
+    private readonly Dictionary<string, (ulong JournalId, long Usn)> _resumeUsn = new();
 
     private AppSettings _settings = AppSettings.Load();
 
@@ -62,6 +65,7 @@ public partial class MainWindow : Window
 
     private DateTime _ignoreIndexChangesUntil = DateTime.MinValue;
     private readonly DispatcherTimer _indexChangedDebounce;
+    private readonly DispatcherTimer _metaRefreshTimer;
     private readonly DispatcherTimer _preloadResumeTimer;
     private long _lastSearchMs;  
 
@@ -70,6 +74,16 @@ public partial class MainWindow : Window
     private int _runawayCount;
 
     private List<SearchResultRow>? _lastRows;
+    private bool _bigSel;
+    private int _bigCount;
+    private SearchResultRow? _bigAnchor;
+    private SearchResultRow? _bigEnd;
+    private int _bigEndIndex = -1;
+    private bool _pickedTagsEver;
+    private int _pendingFocusRow = -1;
+    private bool _focusingKeepBig;
+    private VirtualizingStackPanel? _rowsPanel;
+    private const string PickedTag = "P";
 
     private DateTime _runawayStart;
 
@@ -79,8 +93,14 @@ public partial class MainWindow : Window
 
         LocationChanged += (_, _) => RepositionHistoryPopup();
         SizeChanged     += (_, _) => RepositionHistoryPopup();
+        HistoryPopup.Opened += (_, _) => PinHistoryPopup();
+        if (HistoryPopup.Child is FrameworkElement historyChild)
+            historyChild.SizeChanged += (_, _) => PinHistoryPopupAfterLayout();
 
         StateChanged += MainWindow_StateChanged;
+        ResultsList.PreviewMouseLeftButtonUp += ResultsList_PreviewMouseLeftButtonUp;
+        ResultsList.PreviewMouseRightButtonDown += ResultsList_PreviewMouseRightButtonDown;
+        ResultsList.LayoutUpdated += (_, _) => { if (_bigSel || _pickedTagsEver) RefreshPickedContainers(); };
 
         foreach (var b in new[] { MinimizeButton, MaximizeButton, CloseButton })
             b.PreviewMouseLeftButtonDown += TitleBarButton_PreviewMouseLeftButtonDown;
@@ -100,6 +120,29 @@ public partial class MainWindow : Window
         _debounceTimer.Tick += DebounceTimer_Tick;
 
         _indexChangedDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _metaRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _metaRefreshTimer.Tick += (_, _) =>
+        {
+            _metaRefreshTimer.Stop();
+            if (ResultsList.ItemsSource is not List<SearchResultRow> rows) return;
+            bool bySize = _sortColumn == SortColumn.Size;
+            bool keyed = bySize || _sortColumn == SortColumn.Date;
+            bool keyChanged = false;
+            foreach (var r in rows)
+            {
+                r.RefreshMetaIfChanged();
+                if (keyed && !keyChanged && r.SortKeyChanged(bySize)) keyChanged = true;
+            }
+            if (string.IsNullOrEmpty(_lastSearchQuery) || SearchBox.Text != _lastSearchQuery) return;
+            bool hasAttr = false;
+            foreach (var t in _lastSearchQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                if (t.Length > 1 && (t[0] == '<' || t[0] == '>')) { hasAttr = true; break; }
+            if (hasAttr || keyChanged)
+            {
+                _indexChangedDebounce.Stop();
+                _indexChangedDebounce.Start();
+            }
+        };
         _footerNoticeTimer.Tick += (_, _) =>
         {
             _footerNoticeTimer.Stop();
@@ -160,14 +203,43 @@ public partial class MainWindow : Window
 
         Deactivated += (_, _) =>
         {
-            if (ResultsList.SelectedItems.Count > 2000)
-                ClearResultSelectionFast();
+            if (KnCurrent?.GetValue(null) is { } kn && KnAdorner?.GetValue(kn) is not null)
+                _cueAfterRestore = Keyboard.FocusedElement;
+            else if (_cueElement is not null)
+                _cueAfterRestore = _cueElement;
         };
+
+        PreviewLostKeyboardFocus += (_, e) =>
+        {
+            if (e.NewFocus is null && e.OldFocus is not null && IsFocusCueShown())
+                _cueAfterRestore = e.OldFocus;
+        };
+
+        AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, e) =>
+        {
+            if (_cueAfterRestore is not null && ReferenceEquals(e.NewFocus, _cueAfterRestore))
+                ScheduleFocusCue(_cueAfterRestore);
+
+            _cueElement = IsFocusCueShown() ? e.NewFocus : null;
+
+            if (e.OldFocus is null) return;
+            if (e.NewFocus is DependencyObject nd
+                && ItemsControl.ContainerFromElement(ResultsList, nd) is ListViewItem { DataContext: SearchResultRow fr })
+                _focusRowKey = (fr.SourceIndex, fr.EntryIndex);
+            else if (e.NewFocus is not null && !ReferenceEquals(e.NewFocus, ResultsList) && !ReferenceEquals(e.NewFocus, this))
+                _focusRowKey = null;
+        }), true);
 
         bool firstActivated = false;
         Activated += (_, _) =>
         {
-            if (firstActivated) return;
+            if (firstActivated)
+            {
+                Dispatcher.BeginInvoke(new Action(() => FocusTrackedRow(allowScroll: true)),
+                    System.Windows.Threading.DispatcherPriority.Input);
+                RestoreFocusCueAfterMinimize();
+                return;
+            }
             firstActivated = true;
             Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -234,11 +306,12 @@ public partial class MainWindow : Window
 
     private void MainWindow_SourceInitialized(object? sender, EventArgs e)
     {
-        var src = (HwndSource)PresentationSource.FromVisual(this)!;
+        var src = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
         _watcher.AttachTo(src);
 
         _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
         src.AddHook(TaskbarCreatedHook);
+        src.AddHook(MaximizeBoundsHook);
 
         if (_settings.GlobalHotkeyEnabled)
             RegisterGlobalHotkey();
@@ -257,6 +330,54 @@ public partial class MainWindow : Window
             _ = Dispatcher.BeginInvoke(new Action(RefreshTaskbarButton),
                     System.Windows.Threading.DispatcherPriority.Background);
         }
+        return IntPtr.Zero;
+    }
+
+    private const int WM_GETMINMAXINFO = 0x0024;
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public NativePoint Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public NativeRect Monitor, Work;
+        public uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    private IntPtr MaximizeBoundsHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg != WM_GETMINMAXINFO || lParam == IntPtr.Zero) return IntPtr.Zero;
+
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (monitor == IntPtr.Zero) return IntPtr.Zero;
+
+        var mi = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(monitor, ref mi)) return IntPtr.Zero;
+
+        var mmi = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+        mmi.MaxPosition.X = mi.Work.Left - mi.Monitor.Left;
+        mmi.MaxPosition.Y = mi.Work.Top - mi.Monitor.Top;
+        mmi.MaxSize.X = mi.Work.Right - mi.Work.Left;
+        mmi.MaxSize.Y = mi.Work.Bottom - mi.Work.Top;
+        Marshal.StructureToPtr(mmi, lParam, false);
         return IntPtr.Zero;
     }
 
@@ -340,8 +461,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _startupInitDone;
+
+    public void StartInBackground()
+    {
+        new WindowInteropHelper(this).EnsureHandle();
+        MainWindow_Loaded(this, new RoutedEventArgs());
+    }
+
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {   
+        if (_startupInitDone) return;
+        _startupInitDone = true;
+
         var drives = DriveDetector.GetIndexableDrives(_settings.IndexRemovableDrives);
 
         if (drives.Count == 0)
@@ -369,7 +501,7 @@ public partial class MainWindow : Window
 
         foreach (var slot in _multi.Slots)
         {
-            StartMonitorIfReady(slot);
+            StartMonitorIfReady(slot, startRank: false);
             StartMetadataPreloader(slot);
         }
 
@@ -403,9 +535,13 @@ public partial class MainWindow : Window
         UpdateFooterSummary();
 
         SearchBox.IsEnabled = true;
+
+        foreach (var slot in _multi.Slots)
+            if (slot.Index is { NameRankReady: false } rankIx) rankIx.StartNameRankBuild();
         
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
+            if (!IsVisible) return;
             Activate();
             SearchBox.Focus();
             Keyboard.Focus(SearchBox);
@@ -428,7 +564,7 @@ public partial class MainWindow : Window
         _indexProgressSw = Stopwatch.StartNew();
         _indexProgressTimer = new System.Windows.Threading.DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(1)
+            Interval = TimeSpan.FromMilliseconds(200)
         };
         _indexProgressTimer.Tick += (_, _) => UpdateIndexingProgress();
         _indexProgressTimer.Start();
@@ -480,6 +616,7 @@ public partial class MainWindow : Window
                     slot.Index = cached.Index;
                     slot.BuildMs = sw.ElapsedMilliseconds;
                     _cacheMeta[slot.DriveLetter] = (cached.JournalId, volSerial);
+                    lock (_resumeUsn) _resumeUsn[slot.DriveLetter] = (cached.JournalId, newUsn);
 
                     if (slot.Index.Ngram is null)
                     {
@@ -501,6 +638,7 @@ public partial class MainWindow : Window
             slot.Index = idx;
             slot.BuildMs = sw.ElapsedMilliseconds;
             _cacheMeta[slot.DriveLetter] = (journalId, volSerial);
+            lock (_resumeUsn) _resumeUsn[slot.DriveLetter] = (journalId, startUsn);
         }
         catch (UnauthorizedAccessException)
         {
@@ -512,16 +650,20 @@ public partial class MainWindow : Window
         }
     }
 
-    private void StartMonitorIfReady(MultiDriveIndex.DriveSlot slot)
+    private void StartMonitorIfReady(MultiDriveIndex.DriveSlot slot, bool startRank = true)
     {
-        if (slot.Index is { NameRankReady: false } rankTarget)
-            _ = Task.Run(() => { try { rankTarget.BuildNameRank(); } catch { } });
+        if (startRank && slot.Index is { NameRankReady: false } rankTarget)
+            rankTarget.StartNameRankBuild();
 
         if (slot.Index is null || slot.Monitor is not null) return;
         try
         {
-            var monitor = new UsnJournalMonitor(slot.Index, slot.DriveLetter);
+            (ulong JournalId, long Usn) resume;
+            lock (_resumeUsn)
+                if (!_resumeUsn.Remove(slot.DriveLetter, out resume)) resume = default;
+            var monitor = new UsnJournalMonitor(slot.Index, slot.DriveLetter, resume.Usn, resume.JournalId);
             monitor.IndexChanged += OnIndexChanged;
+            monitor.MetadataChanged += OnMetadataChanged;
             monitor.Start();
             slot.Monitor = monitor;
 
@@ -579,11 +721,7 @@ public partial class MainWindow : Window
         UpdateFooterSummary();
 
         if (!string.IsNullOrEmpty(_lastSearchQuery))
-        {
-            if (SearchBox.Text != _lastSearchQuery)
-                SearchBox.Text = _lastSearchQuery;
             OnIndexChanged();
-        }
     }
 
     private void OnDriveRemoved(string driveLetter)
@@ -595,18 +733,14 @@ public partial class MainWindow : Window
         UpdateFooterSummary();
 
         if (!string.IsNullOrEmpty(_lastSearchQuery))
-        {
-            if (SearchBox.Text != _lastSearchQuery)
-                SearchBox.Text = _lastSearchQuery;
-            RunSearch();
-        }
+            RunSearch(queryOverride: _lastSearchQuery);
     }
 
     private void OnDriveQueryRemove(string driveLetter)
     {
-        if (!_multi.ContainsDrive(driveLetter)) return;
-
         _watcher.UnregisterVolume(driveLetter);
+
+        if (!_multi.ContainsDrive(driveLetter)) return;
 
         for (int i = _preloaders.Count - 1; i >= 0; i--)
         {
@@ -621,11 +755,7 @@ public partial class MainWindow : Window
         UpdateFooterSummary();
 
         if (!string.IsNullOrEmpty(_lastSearchQuery))
-        {
-            if (SearchBox.Text != _lastSearchQuery)
-                SearchBox.Text = _lastSearchQuery;
-            RunSearch();
-        }
+            RunSearch(queryOverride: _lastSearchQuery);
     }
 
     private void UpdateFooterSummary()
@@ -655,6 +785,9 @@ public partial class MainWindow : Window
     {
         if (SearchPlaceholder != null)
             SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+
+        if (ClearSearchButton != null)
+            ClearSearchButton.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Collapsed : Visibility.Visible;
 
         if (!string.IsNullOrEmpty(SearchBox.Text) && HistoryPopup.IsOpen)
             HistoryPopup.IsOpen = false;
@@ -748,6 +881,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(query)) return;
 
         var h = _settings.SearchHistory;
+        if (h.Count > 0 && string.Equals(h[0], query, StringComparison.Ordinal)) return;
         h.RemoveAll(x => string.Equals(x, query, StringComparison.OrdinalIgnoreCase));
         h.Insert(0, query);
 
@@ -793,6 +927,40 @@ public partial class MainWindow : Window
         double o = HistoryPopup.HorizontalOffset;
         HistoryPopup.HorizontalOffset = o + 0.1;
         HistoryPopup.HorizontalOffset = o;
+        PinHistoryPopup();
+        PinHistoryPopupAfterLayout();
+    }
+
+    private void PinHistoryPopupAfterLayout()
+    {
+        _ = Dispatcher.BeginInvoke(new Action(PinHistoryPopup),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    private void PinHistoryPopup()
+    {
+        if (!HistoryPopup.IsOpen || HistoryPopup.Child is null) return;
+        if (PresentationSource.FromVisual(HistoryPopup.Child) is not HwndSource src) return;
+
+        var pt = SearchBox.PointToScreen(new System.Windows.Point(
+            HistoryPopup.HorizontalOffset, SearchBox.ActualHeight + HistoryPopup.VerticalOffset));
+
+        const uint SWP_NOSIZE = 0x0001, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
+        SetWindowPos(src.Handle, IntPtr.Zero, (int)Math.Round(pt.X), (int)Math.Round(pt.Y), 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    private void ClearSearchButton_Click(object sender, RoutedEventArgs e)
+    {
+        HistoryPopup.IsOpen = false;
+        _debounceTimer.Stop();
+        ClearResultSelectionFast();
+        SearchBox.Clear();
+        RunSearch();
+        SearchBox.Focus();
     }
 
     private void SearchButton_Click(object sender, RoutedEventArgs e)
@@ -850,7 +1018,7 @@ public partial class MainWindow : Window
         var p = _settings.PinnedSearches;
         p.RemoveAll(x => string.Equals(x, item.Query, StringComparison.OrdinalIgnoreCase));
         if (!item.IsPinned)
-            p.Insert(0, item.Query);  
+            p.Add(item.Query);
         _settings.Save();
 
         ShowHistoryPopup();   
@@ -858,9 +1026,9 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private async void RunSearch(bool isAuto = false)
+    private async void RunSearch(bool isAuto = false, string? queryOverride = null)
     {
-        var query = SearchBox.Text;
+        var query = queryOverride ?? SearchBox.Text;
 
         if (!isAuto)
         {
@@ -882,6 +1050,10 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(query) || indexes.Count == 0)
         {
+            if (string.IsNullOrWhiteSpace(query)) _lastSearchQuery = "";
+            _searchCts?.Cancel();
+            ++_searchSequence;
+            _resultsCapped = false;
             SetResultRows(null);
             EmptyHint.Visibility = Visibility.Collapsed;
             UpdateFooterSummary();
@@ -902,7 +1074,7 @@ public partial class MainWindow : Window
                 cts.Token.ThrowIfCancellationRequested();
                 lock (_multi)
                 {
-                    return _engine.Search(indexes, query, maxResults: MaxDisplayResults);
+                    return _engine.Search(indexes, query, maxResults: int.MaxValue);
                 }
             }, cts.Token);
 
@@ -923,9 +1095,21 @@ public partial class MainWindow : Window
 
             if (mySeq != _searchSequence) return;
 
+            int sortVer = _sortVersion;
             var sortedRows = await Task.Run(() => SortRows(rows), cts.Token);
 
             if (mySeq != _searchSequence) return;
+
+            while (sortVer != _sortVersion)
+            {
+                sortVer = _sortVersion;
+                sortedRows = await Task.Run(() => SortRows(rows), cts.Token);
+                if (mySeq != _searchSequence) return;
+            }
+
+            bool capped = sortedRows.Count > MaxDisplayResults;
+            if (capped) sortedRows.RemoveRange(MaxDisplayResults, sortedRows.Count - MaxDisplayResults);
+            _resultsCapped = capped;
 
             if (_recentlyDeletedEntries.Count > 0)
             {
@@ -947,9 +1131,60 @@ public partial class MainWindow : Window
                 }).ToList();
             }
 
+            if (_pendingRenames.Count > 0) ApplyPendingRenames(sortedRows);
+
             var prevSelected = new HashSet<(HdrTracer.Core.FileIndex, int)>();
-            foreach (var r in ResultsList.SelectedItems.OfType<SearchResultRow>())
-                prevSelected.Add((r.SourceIndex, r.EntryIndex));
+            Dictionary<HdrTracer.Core.FileIndex, bool[]>? bigMarks = null;
+            SearchResultRow? oldBigAnchor = null, oldBigEnd = null;
+            (HdrTracer.Core.FileIndex, int)? wpfAnchorKey = null;
+            if (isAuto || query == _lastSearchQuery)
+            {
+                if (_bigSel && _lastRows is not null)
+                {
+                    bigMarks = BuildPickedMarks(_lastRows);
+                    oldBigAnchor = _bigAnchor;
+                    oldBigEnd = _bigEnd;
+                }
+                else
+                {
+                    foreach (var r in ResultsList.SelectedItems.OfType<SearchResultRow>())
+                        prevSelected.Add((r.SourceIndex, r.EntryIndex));
+                    object? ai = LbAnchor?.GetValue(ResultsList);
+                    if ((ai as SearchResultRow ?? ai?.GetType().GetProperty("Item", NpInst)?.GetValue(ai)) is SearchResultRow ar)
+                        wpfAnchorKey = (ar.SourceIndex, ar.EntryIndex);
+                }
+            }
+            else if (_bigSel)
+            {
+                _bigSel = false;
+                _bigCount = 0;
+                _bigAnchor = null;
+                _bigEnd = null;
+            }
+
+            if (bigMarks is not null)
+            {
+                SearchResultRow? newAnchor = null, newEnd = null;
+                HdrTracer.Core.FileIndex? markIx = null;
+                bool[]? marks = null;
+                foreach (var r in sortedRows)
+                {
+                    if (!ReferenceEquals(r.SourceIndex, markIx))
+                    {
+                        markIx = r.SourceIndex;
+                        bigMarks.TryGetValue(markIx, out marks);
+                    }
+                    if (marks is not null && (uint)r.EntryIndex < (uint)marks.Length && marks[r.EntryIndex]) r.Picked = true;
+                    if (oldBigAnchor is not null && ReferenceEquals(r.SourceIndex, oldBigAnchor.SourceIndex) && r.EntryIndex == oldBigAnchor.EntryIndex) newAnchor = r;
+                    if (oldBigEnd is not null && ReferenceEquals(r.SourceIndex, oldBigEnd.SourceIndex) && r.EntryIndex == oldBigEnd.EntryIndex) newEnd = r;
+                }
+                _bigAnchor = newAnchor;
+                _bigEnd = newEnd;
+                _bigEndIndex = -1;
+            }
+
+            bool hadRowFocus = IsActive && Keyboard.FocusedElement is DependencyObject hfd
+                && ItemsControl.ContainerFromElement(ResultsList, hfd) is ListViewItem;
 
             sw.Stop();
             SetResultRows(sortedRows);
@@ -963,14 +1198,32 @@ public partial class MainWindow : Window
                 {
                     ResultsList.SelectedItems.Clear();
 
-                    int remaining = prevSelected.Count;
+                    var pick = new List<object>(prevSelected.Count);
 
                     foreach (var r in sortedRows)
                     {
                         if (!prevSelected.Contains((r.SourceIndex, r.EntryIndex))) continue;
 
-                        ResultsList.SelectedItems.Add(r);
-                        if (--remaining == 0) break;
+                        pick.Add(r);
+                        if (pick.Count == prevSelected.Count) break;
+                    }
+
+                    if (pick.Count > 0) RestoreResultSelection(pick);
+
+                    if (wpfAnchorKey is { } ak)
+                    {
+                        SearchResultRow? anchorRow = null;
+                        int anchorAt = 0;
+                        foreach (var r in sortedRows)
+                        {
+                            if (ReferenceEquals(r.SourceIndex, ak.Item1) && r.EntryIndex == ak.Item2)
+                            {
+                                anchorRow = r;
+                                break;
+                            }
+                            anchorAt++;
+                        }
+                        if (anchorRow is not null) SetWpfAnchor(anchorRow, anchorAt);
                     }
                 }
                 finally
@@ -978,6 +1231,10 @@ public partial class MainWindow : Window
                     _restoringSelection = false;
                 }
             }
+
+            if (hadRowFocus)
+                _ = Dispatcher.BeginInvoke(new Action(() => FocusTrackedRow(allowScroll: false)),
+                        System.Windows.Threading.DispatcherPriority.Loaded);
 
             if (sortedRows.Count > 0 && !string.IsNullOrWhiteSpace(query))
                 AddToHistory(query);
@@ -997,12 +1254,13 @@ public partial class MainWindow : Window
 
             if (!isAuto || DateTime.UtcNow >= _footerNoticeUntil)
             {
-                FooterText.Text = sortedRows.Count >= MaxDisplayResults
+                FooterText.Text = capped
                     ? $"{sortedRows.Count:N0}+ {Loc.T("status.results")} ({_lastSearchMs}ms)"
                     : $"{sortedRows.Count:N0} {Loc.T("status.results")} ({_lastSearchMs}ms)";
             }
 
             _footerBeforeSelection = null; 
+            if (EffectiveSelectedCount > 0) UpdateSelectionSummary();
         }
         catch (OperationCanceledException)
         { }
@@ -1025,6 +1283,14 @@ public partial class MainWindow : Window
         {
             _indexChangedDebounce.Stop();
             _indexChangedDebounce.Start();
+        });
+    }
+
+    private void OnMetadataChanged()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_metaRefreshTimer.IsEnabled) _metaRefreshTimer.Start();
         });
     }
 
@@ -1055,9 +1321,17 @@ public partial class MainWindow : Window
             _sortAscending = true;
         }
 
+        _sortVersion++;
+
         _settings.SortColumn = _sortColumn.ToString();
         _settings.SortAscending = _sortAscending;
         _settings.Save();
+
+        if (_resultsCapped)
+        {
+            RunSearch(isAuto: true);
+            return;
+        }
 
         if (ResultsList.ItemsSource is List<SearchResultRow> currentRows)
         {
@@ -1073,8 +1347,10 @@ public partial class MainWindow : Window
                 System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
                 try
                 {
+                    long seq = _searchSequence;
+                    int ver = _sortVersion;
                     var sorted = await Task.Run(() => SortRows(currentRows));
-                    SetResultRows(sorted);
+                    if (seq == _searchSequence && ver == _sortVersion) SetResultRows(sorted);
                 }
                 finally
                 {
@@ -1326,6 +1602,7 @@ public partial class MainWindow : Window
                 if (Visibility != Visibility.Visible) Show();
                 if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
                 Activate();
+                TrayIconHelper.ForceForeground(this);
                 Topmost = true;
                 Topmost = false;
                 Focus();
@@ -1334,17 +1611,7 @@ public partial class MainWindow : Window
     }
 
     private static ulong NamePrefixKey(SearchResultRow r, int start)
-    {
-        var s = r.SourceIndex.GetNameSpan(r.EntryIndex);
-        ulong k = 0;
-        for (int i = 0; i < 4; i++)
-        {
-            int p = start + i;
-            char c = p < s.Length ? char.ToUpperInvariant(s[p]) : '\0';
-            k = (k << 16) | c;
-        }
-        return k;
-    }
+        => HdrTracer.Core.NaturalName.Prefix(r.SourceIndex.GetNameSpan(r.EntryIndex), start);
 
     private static List<SearchResultRow> SortByName(List<SearchResultRow> rows)
     {
@@ -1358,6 +1625,7 @@ public partial class MainWindow : Window
             {
                 g = (new List<SearchResultRow>(), new List<int>(), new List<SearchResultRow>());
                 groups[ix] = g;
+                if (!ix.NameRankReady && ix.NameRankBuilding) ix.WaitNameRank(10_000);
                 snapshots[ix] = ix.GetNameRankSnapshot();
             }
 
@@ -1403,11 +1671,11 @@ public partial class MainWindow : Window
             return rows.AsParallel()
                        .OrderBy(r => NamePrefixKey(r, 0))
                        .ThenBy(r => NamePrefixKey(r, 4))
-                       .ThenBy(r => r, RowNameComparer.Instance)
+                       .ThenBy(r => r, RowTieComparer.Instance)
                        .ToList();
         }
         var copy = new List<SearchResultRow>(rows);
-        copy.Sort(RowNameComparer.Instance);
+        copy.Sort(RowTieComparer.Instance);
         return copy;
     }
 
@@ -1456,6 +1724,19 @@ public partial class MainWindow : Window
         return result;
     }
 
+    private sealed class RowTieComparer : IComparer<SearchResultRow>
+    {
+        public static readonly RowTieComparer Instance = new();
+
+        public int Compare(SearchResultRow? a, SearchResultRow? b)
+        {
+            int c = RowNameComparer.Instance.Compare(a, b);
+            if (c != 0 || a is null || b is null) return c;
+            c = string.CompareOrdinal(a.Drive, b.Drive);
+            return c != 0 ? c : a.EntryIndex.CompareTo(b.EntryIndex);
+        }
+    }
+
     private sealed class RowNameComparer : IComparer<SearchResultRow>
     {
         public static readonly RowNameComparer Instance = new();
@@ -1465,8 +1746,71 @@ public partial class MainWindow : Window
             if (ReferenceEquals(a, b)) return 0;
             if (a is null) return -1;
             if (b is null) return 1;
-            return a.SourceIndex.GetNameSpan(a.EntryIndex)
-                    .CompareTo(b.SourceIndex.GetNameSpan(b.EntryIndex), StringComparison.OrdinalIgnoreCase);
+            return HdrTracer.Core.NaturalName.Compare(
+                a.SourceIndex.GetNameSpan(a.EntryIndex), b.SourceIndex.GetNameSpan(b.EntryIndex));
+        }
+    }
+
+    private static List<SearchResultRow> SortByKeyThenName<TKey>(List<SearchResultRow> rows, Func<SearchResultRow, TKey> key, bool ascending) where TKey : IComparable<TKey>
+    {
+        int n = rows.Count;
+        var keys = new TKey[n];
+        var perm = new int[n];
+        var ranks = new int[n];
+        HdrTracer.Core.FileIndex? lastIx = null;
+        int[] snapRanks = Array.Empty<int>();
+        int snapCount = 0;
+        for (int i = 0; i < n; i++)
+        {
+            var r = rows[i];
+            keys[i] = key(r);
+            perm[i] = i;
+            if (!ReferenceEquals(r.SourceIndex, lastIx))
+            {
+                lastIx = r.SourceIndex;
+                (snapRanks, snapCount) = lastIx.GetNameRankSnapshot();
+            }
+            ranks[i] = (uint)r.EntryIndex < (uint)snapCount ? snapRanks[r.EntryIndex] : -1;
+        }
+        Array.Sort(keys, perm);
+        if (!ascending)
+        {
+            Array.Reverse(keys);
+            Array.Reverse(perm);
+        }
+        var runs = new List<(int Start, int Length)>();
+        for (int i = 0; i < n;)
+        {
+            int j = i + 1;
+            while (j < n && keys[j].CompareTo(keys[i]) == 0) j++;
+            if (j - i > 1) runs.Add((i, j - i));
+            i = j;
+        }
+        var cmp = new RankTieComparer(rows, ranks);
+        Parallel.ForEach(runs, run => Array.Sort(perm, run.Start, run.Length, cmp));
+        var result = new List<SearchResultRow>(n);
+        for (int i = 0; i < n; i++) result.Add(rows[perm[i]]);
+        return result;
+    }
+
+    private sealed class RankTieComparer : IComparer<int>
+    {
+        private readonly List<SearchResultRow> _rows;
+        private readonly int[] _ranks;
+
+        public RankTieComparer(List<SearchResultRow> rows, int[] ranks)
+        {
+            _rows = rows;
+            _ranks = ranks;
+        }
+
+        public int Compare(int x, int y)
+        {
+            var a = _rows[x];
+            var b = _rows[y];
+            int ra = _ranks[x], rb = _ranks[y];
+            if (ra >= 0 && rb >= 0 && ReferenceEquals(a.SourceIndex, b.SourceIndex)) return ra.CompareTo(rb);
+            return RowTieComparer.Instance.Compare(a, b);
         }
     }
 
@@ -1477,24 +1821,15 @@ public partial class MainWindow : Window
         if (_sortColumn == SortColumn.Size)
         {
             if (rows.Count >= 50_000)
-            {
-                var sorted = _sortAscending
-                    ? rows.AsParallel().OrderBy(r => r.SortSize)
-                    : rows.AsParallel().OrderByDescending(r => r.SortSize);
-                return sorted.ToList();
-            }
+                return SortByKeyThenName(rows, r => r.SortSize, _sortAscending);
             var copy = new List<SearchResultRow>(rows);
-            if (_sortAscending) copy.Sort((a, b) => a.SortSize.CompareTo(b.SortSize));
-            else copy.Sort((a, b) => b.SortSize.CompareTo(a.SortSize));
+            var tie = RowTieComparer.Instance;
+            if (_sortAscending) copy.Sort((a, b) => { int c = a.SortSize.CompareTo(b.SortSize); return c != 0 ? c : tie.Compare(a, b); });
+            else copy.Sort((a, b) => { int c = b.SortSize.CompareTo(a.SortSize); return c != 0 ? c : tie.Compare(a, b); });
             return copy;
         }
         if (_sortColumn == SortColumn.Date)
-        {
-            var sorted = _sortAscending
-                ? rows.AsParallel().OrderBy(r => r.SortModified)
-                : rows.AsParallel().OrderByDescending(r => r.SortModified);
-            return sorted.ToList();
-        }
+            return SortByKeyThenName(rows, r => r.SortModified, _sortAscending);
 
         if (_sortColumn == SortColumn.Name)
         {
@@ -1505,8 +1840,8 @@ public partial class MainWindow : Window
                 return byName;
             }
             var nameCopy = new List<SearchResultRow>(rows);
-            if (_sortAscending) nameCopy.Sort(RowNameComparer.Instance);
-            else nameCopy.Sort((a, b) => RowNameComparer.Instance.Compare(b, a));
+            if (_sortAscending) nameCopy.Sort(RowTieComparer.Instance);
+            else nameCopy.Sort((a, b) => RowTieComparer.Instance.Compare(b, a));
             return nameCopy;
         }
 
@@ -1528,16 +1863,14 @@ public partial class MainWindow : Window
             var ordered = _sortAscending
                 ? rows.AsParallel().OrderBy(keySelector, comparer)
                 : rows.AsParallel().OrderByDescending(keySelector, comparer);
-            return ordered.ToList();
+            return ordered.ThenBy(r => r, RowTieComparer.Instance).ToList();
         }
         else
         {
             var copy = new List<SearchResultRow>(rows);
-            Comparison<SearchResultRow> cmp = (a, b) =>
-                comparer.Compare(keySelector(a), keySelector(b));
-
-            if (_sortAscending) copy.Sort(cmp);
-            else copy.Sort((a, b) => cmp(b, a));
+            var tie = RowTieComparer.Instance;
+            if (_sortAscending) copy.Sort((a, b) => { int c = comparer.Compare(keySelector(a), keySelector(b)); return c != 0 ? c : tie.Compare(a, b); });
+            else copy.Sort((a, b) => { int c = comparer.Compare(keySelector(b), keySelector(a)); return c != 0 ? c : tie.Compare(a, b); });
             return copy;
         }
     }
@@ -1580,16 +1913,7 @@ public partial class MainWindow : Window
     }
 
     private void CopyPathCommand_Executed(object sender, ExecutedRoutedEventArgs e)
-    {
-        var row = GetSelectedRow();
-        if (row is null) return;
-        try
-        {
-            Clipboard.SetText(row.Path);
-            ShowFooterNotice(string.Format(Loc.T("ctx.copyPath.one"), row.Path));
-        }
-        catch { }
-    }
+        => MenuCopyPath_Click(sender, e);
 
     private void SearchBox_KeyDown(object sender, KeyEventArgs e)
     {
@@ -1663,6 +1987,14 @@ public partial class MainWindow : Window
 
         e.Handled = true;
 
+        if (_bigSel && _lastRows is { } bigRows)
+        {
+            int first = bigRows.FindIndex(r => r.Picked);
+            Dispatcher.BeginInvoke(new Action(() => FocusRowKeepSelection(first)),
+                System.Windows.Threading.DispatcherPriority.Background);
+            return;
+        }
+
         if (ResultsList.SelectedIndex < 0)
             ResultsList.SelectedIndex = 0;
 
@@ -1690,9 +2022,25 @@ public partial class MainWindow : Window
         // 그 상태로 스크롤바를 끌면 MouseMove가 드래그 앤 드롭을 시작한다.
         // DoDragDrop은 자체 루프를 도는 모달 동작이라 앱이 멈춘 것처럼 보이고,
         // 대상 경로를 모으느라 선택 항목 전부의 존재 여부를 디스크에서 확인한다.
+        _pendingFocusRow = -1;
+
         if (IsClickOnScrollBar(e))
         {
             _dragArmed = false;
+            return;
+        }
+
+        if (HandleBigSelectionClick(e)) return;
+
+        _bulkClearOnUp = false;
+        if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0
+            && !IsClickOnEmptySpace(e)
+            && (IsSelectAllMode || _bigSel || ResultsList.SelectedItems.Count > 2000 || IsPressOnSelectedOfMany(e)))
+        {
+            _bulkClearOnUp = true;
+            _dragStart = e.GetPosition(null);
+            _dragArmed = true;
+            e.Handled = true;
             return;
         }
 
@@ -1734,6 +2082,34 @@ public partial class MainWindow : Window
     /// 이 값이 없으면 Windows 규칙대로 같은 드라이브 안에서는 이동이 되어 원본이 사라진다.
     /// 값 5 = DROPEFFECT_COPY.
     /// </summary>
+    private bool _bulkClearOnUp;
+
+    private bool IsPressOnSelectedOfMany(MouseButtonEventArgs e)
+        => ResultsList.SelectedItems.Count > 1
+           && e.OriginalSource is DependencyObject src
+           && ItemsControl.ContainerFromElement(ResultsList, src) is ListViewItem { IsSelected: true };
+
+    private void ResultsList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_bulkClearOnUp) return;
+        _bulkClearOnUp = false;
+        _dragArmed = false;
+        ExitSelectAllMode(refreshSummary: false);
+        ClearResultSelectionFast();
+        if (e.OriginalSource is DependencyObject src
+            && ItemsControl.ContainerFromElement(ResultsList, src) is ListViewItem item)
+        {
+            ResultsList.SelectedItem = item.DataContext;
+            SetWpfAnchor(item.DataContext, ResultsList.ItemContainerGenerator.IndexFromContainer(item));
+            item.Focus();
+        }
+        else
+        {
+            UpdateSelectionSummary();
+        }
+        e.Handled = true;
+    }
+
     private static void SetPreferredDropEffectCopy(System.Windows.DataObject data)
     {
         try
@@ -1763,16 +2139,29 @@ public partial class MainWindow : Window
             return;  
 
         _dragArmed = false;
+        _bulkClearOnUp = false;
 
         var rows = GetSelectedRows();
         if (rows.Count == 0) return;
 
-        var paths = rows.Select(r => r.Path)
-                        .Where(RobustDelete.PathExists)
-                        .ToArray();
-        if (paths.Length == 0) return;
+        var all = new List<string>(rows.Count);
+        foreach (var r in rows)
+            if (r.Path.Length > 0) all.Add(r.Path);
 
-        var data = new System.Windows.DataObject(System.Windows.DataFormats.FileDrop, paths);
+        bool[] readable;
+        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+        try { readable = LimitedUserAccess.CanRead(all); }
+        finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+
+        var paths = new List<string>(all.Count);
+        for (int i = 0; i < all.Count; i++)
+            if (readable[i]) paths.Add(all[i]);
+
+        int denied = all.Count - paths.Count;
+        if (denied > 0) ShowFooterNotice(string.Format(Loc.T("drag.noAccess"), denied));
+        if (paths.Count == 0) return;
+
+        var data = new System.Windows.DataObject(System.Windows.DataFormats.FileDrop, paths.ToArray());
         SetPreferredDropEffectCopy(data);
 
         try
@@ -1906,6 +2295,21 @@ public partial class MainWindow : Window
 
         _lastRows = rows;
 
+        if (_bigSel)
+        {
+            int c = 0;
+            if (rows is not null)
+                foreach (var r in rows)
+                    if (r.Picked) c++;
+            _bigCount = c;
+            if (c == 0)
+            {
+                _bigSel = false;
+                _bigAnchor = null;
+                _bigEnd = null;
+            }
+        }
+
         _selectionSummaryTimer?.Stop();
         _suppressSelectionSummary = true;
         try
@@ -1927,7 +2331,13 @@ public partial class MainWindow : Window
         if (System.Windows.Input.Mouse.Captured is not null)
             System.Windows.Input.Mouse.Capture(null);
 
-        if (ResultsList.SelectedItems.Count == 0) return;
+        if (_bigSel) ExitBigSelection();
+
+        if (ResultsList.SelectedItems.Count == 0)
+        {
+            UpdateSelectionSummary();
+            return;
+        }
 
         int n = ResultsList.SelectedItems.Count;
 
@@ -1975,7 +2385,9 @@ public partial class MainWindow : Window
     {
         // 우리가 선택을 복원하는 중이면 한 개씩 늘어나는 것이 정상이다.
         // 이것을 폭주로 오인해 끊으면 사용자의 선택이 통째로 사라진다.
-        if (_restoringSelection) return;
+        if (_restoringSelection || _focusingKeepBig) return;
+
+        if (_bigSel && e.AddedItems.Count > 0) ExitBigSelection(refreshSummary: false);
 
         if (e.AddedItems.Count == 1 && e.RemovedItems.Count == 0)
         {
@@ -2056,6 +2468,11 @@ public partial class MainWindow : Window
         {
             foreach (var r in _lastRows) total += r.SizeBytes;
         }
+        else if (_bigSel && _lastRows is not null)
+        {
+            foreach (var r in _lastRows)
+                if (r.Picked) total += r.SizeBytes;
+        }
         else
         {
             foreach (var it in ResultsList.SelectedItems)
@@ -2070,12 +2487,13 @@ public partial class MainWindow : Window
     {
         var pos = Mouse.GetPosition(ResultsList);
         var hit = ResultsList.InputHitTest(pos) as DependencyObject;
+        bool onScrollBar = IsOverScrollBar(hit);
         while (hit != null && hit is not ListViewItem)
         {
             if (hit == ResultsList) break;
             hit = System.Windows.Media.VisualTreeHelper.GetParent(hit);
         }
-        if (hit is not ListViewItem)
+        if (hit is not ListViewItem && (onScrollBar || EffectiveSelectedCount == 0))
         {
             e.Handled = true;
         }
@@ -2117,6 +2535,12 @@ public partial class MainWindow : Window
             }
         }
 
+        if (HandleBigSelectionKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             ExitSelectAllMode(refreshSummary: false);
@@ -2130,7 +2554,7 @@ public partial class MainWindow : Window
             && (Keyboard.Modifiers & ModifierKeys.Control) == 0
             && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
         {
-            if (ResultsList.SelectedItems.Count > 0)
+            if (EffectiveSelectedCount > 0)
             {
                 MenuDelete_Click(sender, e);
                 e.Handled = true;
@@ -2207,10 +2631,11 @@ public partial class MainWindow : Window
     }
 
     private int EffectiveSelectedCount =>
-        IsSelectAllMode ? (_lastRows?.Count ?? 0) : ResultsList.SelectedItems.Count;
+        IsSelectAllMode ? (_lastRows?.Count ?? 0) : _bigSel ? _bigCount : ResultsList.SelectedItems.Count;
 
     private void EnterSelectAllMode()
     {
+        ExitBigSelection(refreshSummary: false);
         if (ResultsList.SelectedItems.Count > 0) ClearResultSelectionFast();
         IsSelectAllMode = true;
         UpdateSelectionSummary();
@@ -2223,9 +2648,351 @@ public partial class MainWindow : Window
         if (refreshSummary) UpdateSelectionSummary();
     }
 
+    private void ExitBigSelection(bool refreshSummary = true)
+    {
+        if (!_bigSel) return;
+        _bigSel = false;
+        if (_lastRows is not null)
+            foreach (var r in _lastRows) r.Picked = false;
+        _bigCount = 0;
+        _bigAnchor = null;
+        _bigEnd = null;
+        RefreshPickedContainers();
+        if (refreshSummary) UpdateSelectionSummary();
+    }
+
+    private void RefreshPickedContainers()
+    {
+        if (_rowsPanel is null || !ResultsList.IsAncestorOf(_rowsPanel))
+            _rowsPanel = FindVisualChild<VirtualizingStackPanel>(ResultsList);
+        if (_rowsPanel is null) return;
+        int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(_rowsPanel);
+        for (int i = 0; i < n; i++)
+        {
+            if (System.Windows.Media.VisualTreeHelper.GetChild(_rowsPanel, i) is not ListViewItem c) continue;
+            if (_bigSel && c.DataContext is SearchResultRow { Picked: true })
+            {
+                if (!ReferenceEquals(c.Tag, PickedTag))
+                {
+                    c.Tag = PickedTag;
+                    _pickedTagsEver = true;
+                }
+            }
+            else if (c.Tag is not null)
+            {
+                c.ClearValue(FrameworkElement.TagProperty);
+            }
+        }
+    }
+
+    private void SelectRangeBig(int a, int t, bool keepOthers)
+    {
+        var rows = _lastRows;
+        if (rows is null || a < 0 || t < 0 || a >= rows.Count || t >= rows.Count) return;
+        int lo = Math.Min(a, t), hi = Math.Max(a, t);
+        var anchor = rows[a];
+
+        if (!keepOthers && hi - lo + 1 <= SelectAllThreshold)
+        {
+            ExitBigSelection(refreshSummary: false);
+            var pick = new List<object>(hi - lo + 1);
+            for (int i = lo; i <= hi; i++) pick.Add(rows[i]);
+            _restoringSelection = true;
+            try
+            {
+                ResultsList.SelectedItems.Clear();
+                RestoreResultSelection(pick);
+            }
+            finally
+            {
+                _restoringSelection = false;
+            }
+            SetWpfAnchor(anchor, a);
+            UpdateSelectionSummary();
+            return;
+        }
+
+        List<SearchResultRow>? keep = null;
+        if (!_bigSel)
+        {
+            if (keepOthers && ResultsList.SelectedItems.Count > 0) keep = GetSelectedRows();
+            if (ResultsList.SelectedItems.Count > 0) ClearResultSelectionFast();
+        }
+        else if (!keepOthers)
+        {
+            foreach (var r in rows) r.Picked = false;
+        }
+
+        if (keep is not null)
+            foreach (var r in keep) r.Picked = true;
+        for (int i = lo; i <= hi; i++) rows[i].Picked = true;
+
+        _bigSel = true;
+        _bigAnchor = anchor;
+        _bigEnd = rows[t];
+        _bigEndIndex = t;
+        if (keepOthers)
+        {
+            int c = 0;
+            foreach (var r in rows)
+                if (r.Picked) c++;
+            _bigCount = c;
+        }
+        else
+        {
+            _bigCount = hi - lo + 1;
+        }
+
+        RefreshPickedContainers();
+        UpdateSelectionSummary();
+    }
+
+    private void ToggleBigRow(SearchResultRow row)
+    {
+        row.Picked = !row.Picked;
+        _bigCount += row.Picked ? 1 : -1;
+        _bigAnchor = row;
+        _bigEnd = row;
+        _bigEndIndex = -1;
+        if (_bigCount <= 0)
+        {
+            ExitBigSelection();
+            return;
+        }
+        RefreshPickedContainers();
+        UpdateSelectionSummary();
+    }
+
+    private int FocusedRowIndex()
+    {
+        if (Keyboard.FocusedElement is DependencyObject d
+            && ItemsControl.ContainerFromElement(ResultsList, d) is ListViewItem c)
+            return ResultsList.ItemContainerGenerator.IndexFromContainer(c);
+        return -1;
+    }
+
+    private int RangeAnchorIndex(int fallback)
+    {
+        var rows = _lastRows;
+        if (rows is null) return fallback;
+        object? anchor;
+        if (_bigSel)
+        {
+            anchor = _bigAnchor;
+        }
+        else
+        {
+            object? info = LbAnchor?.GetValue(ResultsList);
+            anchor = info as SearchResultRow
+                ?? info?.GetType().GetProperty("Item", NpInst)?.GetValue(info);
+            if (anchor is null && ResultsList.SelectedItems.Count == 1) anchor = ResultsList.SelectedItem;
+        }
+        if (anchor is not SearchResultRow ar) return fallback;
+        int i = rows.IndexOf(ar);
+        return i >= 0 ? i : fallback;
+    }
+
+    private int NavTargetIndex(Key key, int f, int count)
+    {
+        int first = 0, visible = 1;
+        if (GetResultsScrollViewer() is { } sv)
+        {
+            first = (int)sv.VerticalOffset;
+            visible = Math.Max(1, (int)sv.ViewportHeight);
+        }
+        int lastVisible = Math.Min(count - 1, first + visible - 1);
+        return key switch
+        {
+            Key.End => count - 1,
+            Key.Home => 0,
+            Key.Up => Math.Max(0, f - 1),
+            Key.Down => Math.Min(count - 1, f + 1),
+            Key.PageDown => f < lastVisible ? lastVisible : Math.Min(count - 1, f + visible - 1),
+            Key.PageUp => f > first ? first : Math.Max(0, f - visible + 1),
+            _ => f
+        };
+    }
+
+    private void FocusRowKeepSelection(int index)
+    {
+        if (index < 0 || index >= ResultsList.Items.Count) return;
+        ResultsList.ScrollIntoView(ResultsList.Items[index]);
+        ResultsList.UpdateLayout();
+        if (TryFocusRowKeepSelection(index)) return;
+        Dispatcher.BeginInvoke(new Action(() => TryFocusRowKeepSelection(index)),
+            System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private bool TryFocusRowKeepSelection(int index)
+    {
+        if (index >= ResultsList.Items.Count
+            || ResultsList.ItemContainerGenerator.ContainerFromIndex(index) is not ListViewItem item)
+            return false;
+        if (Keyboard.FocusedElement is DependencyObject now
+            && (ReferenceEquals(now, ResultsList) || ResultsList.IsAncestorOf(now)))
+        {
+            FocusManager.SetFocusedElement(this, null);
+            if (!ReferenceEquals(Keyboard.Focus(this), this)) return false;
+        }
+        bool big = _bigSel;
+        _focusingKeepBig = big;
+        bool ok;
+        try { ok = item.Focus(); }
+        finally { _focusingKeepBig = false; }
+        if (big && ResultsList.SelectedItems.Count > 0)
+        {
+            _restoringSelection = true;
+            try { ResultsList.SelectedItems.Clear(); }
+            finally { _restoringSelection = false; }
+        }
+        return ok;
+    }
+
+    private int BigEndIndex()
+    {
+        if (_bigEnd is null || _lastRows is not { } rows) return -1;
+        if ((uint)_bigEndIndex < (uint)rows.Count && ReferenceEquals(rows[_bigEndIndex], _bigEnd)) return _bigEndIndex;
+        return _bigEndIndex = rows.IndexOf(_bigEnd);
+    }
+
+    private static Dictionary<HdrTracer.Core.FileIndex, bool[]> BuildPickedMarks(List<SearchResultRow> rows)
+    {
+        var max = new Dictionary<HdrTracer.Core.FileIndex, int>();
+        foreach (var r in rows)
+        {
+            if (!r.Picked) continue;
+            if (!max.TryGetValue(r.SourceIndex, out int m) || r.EntryIndex > m) max[r.SourceIndex] = r.EntryIndex;
+        }
+        var marks = new Dictionary<HdrTracer.Core.FileIndex, bool[]>(max.Count);
+        foreach (var (ix, m) in max) marks[ix] = new bool[m + 1];
+        HdrTracer.Core.FileIndex? cur = null;
+        bool[]? arr = null;
+        foreach (var r in rows)
+        {
+            if (!r.Picked || r.EntryIndex < 0) continue;
+            if (!ReferenceEquals(r.SourceIndex, cur))
+            {
+                cur = r.SourceIndex;
+                arr = marks[cur];
+            }
+            arr![r.EntryIndex] = true;
+        }
+        return marks;
+    }
+
+    private bool HandleBigSelectionKey(KeyEventArgs e)
+    {
+        if (_lastRows is not { Count: > 0 } rows) return false;
+        var mods = Keyboard.Modifiers;
+        bool shift = (mods & ModifierKeys.Shift) != 0;
+        bool ctrl = (mods & ModifierKeys.Control) != 0;
+        bool nav = e.Key is Key.End or Key.Home or Key.Up or Key.Down or Key.PageUp or Key.PageDown;
+        int f = _pendingFocusRow >= 0 ? _pendingFocusRow : FocusedRowIndex();
+        if (!(nav && shift)) _pendingFocusRow = -1;
+        int end = _bigSel ? BigEndIndex() : -1;
+
+        if (nav && shift)
+        {
+            if (end >= 0) f = end;
+            if (f < 0) f = ResultsList.SelectedIndex;
+            if (f < 0) return false;
+            int t = NavTargetIndex(e.Key, f, rows.Count);
+            int a = RangeAnchorIndex(f);
+            if (!_bigSel && !IsSelectAllMode && Math.Abs(t - a) + 1 <= SelectAllThreshold) return false;
+            ExitSelectAllMode(refreshSummary: false);
+            SelectRangeBig(a, t, keepOthers: false);
+            _pendingFocusRow = t;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_pendingFocusRow != t) return;
+                _pendingFocusRow = -1;
+                FocusRowKeepSelection(t);
+            }), System.Windows.Threading.DispatcherPriority.Input);
+            return true;
+        }
+
+        if (!_bigSel) return false;
+
+        if (e.Key == Key.Space && f >= 0)
+        {
+            if (shift) SelectRangeBig(RangeAnchorIndex(f), f, keepOthers: ctrl);
+            else if (ctrl) ToggleBigRow(rows[f]);
+            else
+            {
+                ExitBigSelection(refreshSummary: false);
+                ResultsList.SelectedIndex = f;
+            }
+            return true;
+        }
+
+        if (nav && !ctrl)
+        {
+            if (f < 0) f = end;
+            ExitBigSelection(refreshSummary: false);
+            if (f >= 0) ResultsList.SelectedIndex = f;
+        }
+        return false;
+    }
+
+    private bool HandleBigSelectionClick(MouseButtonEventArgs e)
+    {
+        var mods = Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift);
+        if (mods == 0 || _lastRows is not { Count: > 0 }) return false;
+        if (e.OriginalSource is not DependencyObject src
+            || ItemsControl.ContainerFromElement(ResultsList, src) is not ListViewItem { DataContext: SearchResultRow hit } item)
+            return false;
+        int t = ResultsList.ItemContainerGenerator.IndexFromContainer(item);
+        if (t < 0) return false;
+
+        if ((mods & ModifierKeys.Shift) != 0)
+        {
+            int a = RangeAnchorIndex(t);
+            if (!_bigSel && !IsSelectAllMode && Math.Abs(t - a) + 1 <= SelectAllThreshold) return false;
+            ExitSelectAllMode(refreshSummary: false);
+            SelectRangeBig(a, t, keepOthers: (mods & ModifierKeys.Control) != 0);
+        }
+        else
+        {
+            if (!_bigSel) return false;
+            ToggleBigRow(hit);
+        }
+
+        FocusRowKeepSelection(t);
+        _dragArmed = false;
+        _bulkClearOnUp = false;
+        e.Handled = true;
+        return true;
+    }
+
+    private void ResultsList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!_bigSel) return;
+        if (e.OriginalSource is not DependencyObject src
+            || ItemsControl.ContainerFromElement(ResultsList, src) is not ListViewItem { DataContext: SearchResultRow hit } item)
+            return;
+        if (hit.Picked)
+        {
+            item.Focus();
+            e.Handled = true;
+        }
+        else
+        {
+            ExitBigSelection();
+        }
+    }
+
     private SearchResultRow? GetSelectedRow()
     {
         if (IsSelectAllMode && _lastRows is { Count: > 0 }) return _lastRows[0];
+        if (_bigSel && _lastRows is not null)
+        {
+            if (Keyboard.FocusedElement is DependencyObject fd
+                && ItemsControl.ContainerFromElement(ResultsList, fd) is ListViewItem { DataContext: SearchResultRow { Picked: true } fr })
+                return fr;
+            foreach (var r in _lastRows)
+                if (r.Picked) return r;
+            return null;
+        }
         return ResultsList.SelectedItem as SearchResultRow;
     }
 
@@ -2233,6 +3000,14 @@ public partial class MainWindow : Window
     {
         if (IsSelectAllMode && _lastRows is not null)
             return new List<SearchResultRow>(_lastRows);
+
+        if (_bigSel && _lastRows is not null)
+        {
+            var picked = new List<SearchResultRow>(_bigCount);
+            foreach (var r in _lastRows)
+                if (r.Picked) picked.Add(r);
+            return picked;
+        }
 
         var rows = new List<SearchResultRow>(ResultsList.SelectedItems.Count);
         foreach (var item in ResultsList.SelectedItems)
@@ -2656,6 +3431,25 @@ public partial class MainWindow : Window
         }
     }
 
+    private readonly Dictionary<(HdrTracer.Core.FileIndex, int), (string Path, long Ticks)> _pendingRenames = new();
+
+    private void ApplyPendingRenames(List<SearchResultRow> rows)
+    {
+        foreach (var r in rows)
+        {
+            var key = (r.SourceIndex, r.EntryIndex);
+            if (!_pendingRenames.TryGetValue(key, out var p)) continue;
+            if (string.Equals(r.SourceIndex.GetName(r.EntryIndex), System.IO.Path.GetFileName(p.Path), StringComparison.Ordinal))
+                _pendingRenames.Remove(key);
+            else
+                r.ApplyRename(p.Path);
+        }
+
+        long now = Environment.TickCount64;
+        foreach (var key in _pendingRenames.Where(kv => now - kv.Value.Ticks > 5000).Select(kv => kv.Key).ToList())
+            _pendingRenames.Remove(key);
+    }
+
     private void MenuRename_Click(object sender, RoutedEventArgs e)
     {
         var row = GetSelectedRow();
@@ -2699,10 +3493,9 @@ public partial class MainWindow : Window
             else
                 System.IO.File.Move(row.Path, newPath);
 
+            row.ApplyRename(newPath);
+            _pendingRenames[(row.SourceIndex, row.EntryIndex)] = (newPath, Environment.TickCount64);
             ShowFooterNotice($"{oldName} → {newName}");
-            
-            if (!string.IsNullOrEmpty(_lastSearchQuery) && SearchBox.Text == _lastSearchQuery)
-                RunSearch();
         }
         catch (Exception ex)
         {
@@ -2962,26 +3755,126 @@ public partial class MainWindow : Window
 
     private void TitleBarButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (ReferenceEquals(sender, MinimizeButton))
+            _cueAfterRestore = KnCurrent?.GetValue(null) is { } kn && KnAdorner?.GetValue(kn) is not null
+                ? Keyboard.FocusedElement : null;
         if (sender is not Button b || !b.Focusable || b.IsKeyboardFocused) return;
         b.Focusable = false;
         Dispatcher.BeginInvoke(new Action(() => b.Focusable = true), System.Windows.Threading.DispatcherPriority.Input);
     }
 
+    private const System.Reflection.BindingFlags KnStatic = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+    private static readonly System.Reflection.PropertyInfo? KnCurrent = typeof(KeyboardNavigation).GetProperty("Current", KnStatic);
+    private static readonly System.Reflection.PropertyInfo? KnAlways = typeof(KeyboardNavigation).GetProperty("AlwaysShowFocusVisual", KnStatic);
+    private static readonly System.Reflection.MethodInfo? KnShow = typeof(KeyboardNavigation).GetMethod("ShowFocusVisual", KnStatic, Type.EmptyTypes);
+    private static readonly System.Reflection.FieldInfo? KnAdorner = typeof(KeyboardNavigation).GetField("_focusVisualAdornerCache",
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
+    private IInputElement? _cueAfterRestore;
+
+    private (HdrTracer.Core.FileIndex Src, int Entry)? _focusRowKey;
+
+    private void FocusTrackedRow(bool allowScroll)
+    {
+        if (!IsActive || _lastRows is not { Count: > 0 } rows) return;
+
+        var focused = Keyboard.FocusedElement;
+        bool onWindow = focused is null || ReferenceEquals(focused, this);
+        if (_focusRowKey is not { } key)
+        {
+            if (onWindow) ResultsList.Focus();
+            return;
+        }
+        if (focused is not null && !ReferenceEquals(focused, this) && !ReferenceEquals(focused, ResultsList))
+        {
+            if (focused is not DependencyObject fd
+                || ItemsControl.ContainerFromElement(ResultsList, fd) is not ListViewItem { DataContext: SearchResultRow cr })
+                return;
+            if (ReferenceEquals(cr.SourceIndex, key.Src) && cr.EntryIndex == key.Entry) return;
+        }
+
+        int index = -1;
+        for (int i = 0; i < rows.Count; i++)
+            if (ReferenceEquals(rows[i].SourceIndex, key.Src) && rows[i].EntryIndex == key.Entry) { index = i; break; }
+        if (index < 0 || !(_bigSel ? rows[index].Picked : ResultsList.SelectedItems.Contains(rows[index])))
+        {
+            if (onWindow) ResultsList.Focus();
+            return;
+        }
+
+        var item = ResultsList.ItemContainerGenerator.ContainerFromIndex(index) as ListViewItem;
+        if (item is null && allowScroll)
+        {
+            ResultsList.ScrollIntoView(rows[index]);
+            ResultsList.UpdateLayout();
+            item = ResultsList.ItemContainerGenerator.ContainerFromIndex(index) as ListViewItem;
+        }
+        if (item is null) return;
+
+        if (_cueAfterRestore is not null) _cueAfterRestore = item;
+
+        if (Keyboard.FocusedElement is DependencyObject now
+            && (ReferenceEquals(now, ResultsList) || ResultsList.IsAncestorOf(now)))
+        {
+            FocusManager.SetFocusedElement(this, null);
+            if (!ReferenceEquals(Keyboard.Focus(this), this)) return;
+        }
+
+        item.Focus();
+    }
+
+    private void RestoreFocusCueAfterMinimize()
+    {
+        if (_cueAfterRestore is { } target) ScheduleFocusCue(target);
+    }
+
+    private void ScheduleFocusCue(IInputElement target)
+    {
+        if (KnAlways is null || KnShow is null) return;
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!ReferenceEquals(_cueAfterRestore, target) || !ReferenceEquals(Keyboard.FocusedElement, target)) return;
+            if (!IsActive) return;
+            _cueAfterRestore = null;
+            ShowFocusCueNow();
+            if (IsFocusCueShown()) _cueElement = target;
+        }), System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    private IInputElement? _cueElement;
+
+    private static bool IsFocusCueShown()
+        => KnCurrent?.GetValue(null) is { } kn && KnAdorner?.GetValue(kn) is not null;
+
+    private static void ShowFocusCueNow()
+    {
+        if (KnAlways is null || KnShow is null || IsFocusCueShown()) return;
+
+        object? prev = KnAlways.GetValue(null);
+        try
+        {
+            KnAlways.SetValue(null, true);
+            KnShow.Invoke(null, null);
+        }
+        catch { }
+        finally
+        {
+            if (prev is not null) KnAlways.SetValue(null, prev);
+        }
+    }
+
+    private WindowState _lastShownState = WindowState.Normal;
+
     private void MainWindow_StateChanged(object? sender, EventArgs e)
     {
         MaximizeButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+        MaximizeButton.ToolTip = Loc.T(WindowState == WindowState.Maximized ? "tip.restore" : "tip.maximize");
 
-        if (WindowState == WindowState.Maximized)
-        {
-            var wa = SystemParameters.WorkArea;
-            MaxHeight = wa.Height + 2; 
-            MaxWidth  = wa.Width + 2;
-        }
-        else
-        {
-            MaxHeight = double.PositiveInfinity;
-            MaxWidth  = double.PositiveInfinity;
-        }
+        if (WindowState == WindowState.Minimized) return;
+        bool sameAsBefore = WindowState == _lastShownState;
+        _lastShownState = WindowState;
+        if (sameAsBefore) return;
 
         Dispatcher.BeginInvoke(new Action(() =>
         {
@@ -2998,12 +3891,134 @@ public partial class MainWindow : Window
         var sv = FindVisualChild<System.Windows.Controls.ScrollViewer>(ResultsList);
         if (sv is not null) offset = sv.VerticalOffset; 
 
-        ResultsList.ItemsSource = null;
-        ResultsList.ItemsSource = src;
+        var selected = ResultsList.SelectedItems.Count > 0
+            ? new List<object>(ResultsList.SelectedItems.Cast<object>()) : null;
+
+        object? anchorInfo = LbAnchor?.GetValue(ResultsList);
+        object? anchor = anchorInfo?.GetType()
+            .GetProperty("Item", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+            ?.GetValue(anchorInfo);
+
+        object? focusedRow = Keyboard.FocusedElement is DependencyObject fd
+            && ItemsControl.ContainerFromElement(ResultsList, fd) is ListViewItem fItem ? fItem.DataContext : null;
+        bool hadCue = focusedRow is not null && IsFocusCueShown();
+
+        _restoringSelection = true;
+        try
+        {
+            ResultsList.ItemsSource = null;
+            ResultsList.ItemsSource = src;
+
+            if (selected is not null)
+            {
+                try { RestoreResultSelection(selected); }
+                catch { }
+            }
+        }
+        finally
+        {
+            _restoringSelection = false;
+        }
+
         ResultsList.UpdateLayout();
 
         if (sv is not null) sv.ScrollToVerticalOffset(offset);
+
+        if (focusedRow is null && anchor is null) return;
+        ResultsList.UpdateLayout();
+
+        if (focusedRow is not null
+            && ResultsList.ItemContainerGenerator.ContainerFromItem(focusedRow) is ListViewItem item)
+        {
+            bool canFocus = true;
+            if (Keyboard.FocusedElement is DependencyObject now
+                && (ReferenceEquals(now, ResultsList) || ResultsList.IsAncestorOf(now)))
+            {
+                FocusManager.SetFocusedElement(this, null);
+                canFocus = ReferenceEquals(Keyboard.Focus(this), this);
+            }
+            if (canFocus)
+            {
+                item.Focus();
+                if (hadCue) ShowFocusCueNow();
+            }
+        }
+
+        if (anchor is not null) SetWpfAnchor(anchor, -1);
     }
+
+    private void SetWpfAnchor(object row, int index)
+    {
+        try
+        {
+            if (IcNewInfo is null) return;
+            var items = ResultsList.Items;
+            if (index < 0 || index >= items.Count || !ReferenceEquals(items[index], row)) index = items.IndexOf(row);
+            if (index < 0) return;
+            object? info = IcNewInfo.Invoke(ResultsList, new object?[] { row, ResultsList.ItemContainerGenerator.ContainerFromIndex(index), index });
+            if (info is null) return;
+            if (LbAnchorInternal is not null) LbAnchorInternal.SetValue(ResultsList, info);
+            else if (LbAnchorField is not null) LbAnchorField.SetValue(ResultsList, info);
+            else LbAnchor?.SetValue(ResultsList, info);
+        }
+        catch { }
+    }
+
+    private static readonly System.Reflection.PropertyInfo? LbAnchorInternal = typeof(System.Windows.Controls.ListBox)
+        .GetProperty("AnchorItemInternal", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+    private static readonly System.Reflection.FieldInfo? LbAnchorField = typeof(System.Windows.Controls.ListBox)
+        .GetField("_anchorItem", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
+    private const System.Reflection.BindingFlags NpInst = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+    private static readonly System.Reflection.PropertyInfo? SelChangeProp = typeof(System.Windows.Controls.Primitives.Selector).GetProperty("SelectionChange", NpInst);
+    private static readonly Type? SelChangerType = typeof(System.Windows.Controls.Primitives.Selector).GetNestedType("SelectionChanger", System.Reflection.BindingFlags.NonPublic);
+    private static readonly System.Reflection.MethodInfo? ScBegin = SelChangerType?.GetMethod("Begin", NpInst, Type.EmptyTypes);
+    private static readonly System.Reflection.MethodInfo? ScEnd = SelChangerType?.GetMethod("End", NpInst, Type.EmptyTypes);
+    private static readonly System.Reflection.MethodInfo? ScSelect = SelChangerType?.GetMethod("Select", NpInst);
+    private static readonly System.Reflection.MethodInfo? IcNewInfo = typeof(ItemsControl).GetMethod("NewItemInfo", NpInst);
+
+    private void RestoreResultSelection(List<object> selected)
+    {
+        object? sc = SelChangeProp?.GetValue(ResultsList);
+        if (sc is null || ScBegin is null || ScEnd is null || ScSelect is null || IcNewInfo is null)
+        {
+            foreach (var r in selected) ResultsList.SelectedItems.Add(r);
+            return;
+        }
+
+        var indexOf = new Dictionary<object, int>(selected.Count, ReferenceEqualityComparer.Instance);
+        foreach (var r in selected) indexOf[r] = -1;
+
+        int index = 0, left = indexOf.Count;
+        foreach (var item in ResultsList.Items)
+        {
+            if (indexOf.ContainsKey(item))
+            {
+                indexOf[item] = index;
+                if (--left == 0) break;
+            }
+            index++;
+        }
+
+        ScBegin.Invoke(sc, null);
+        try
+        {
+            foreach (var r in selected)
+            {
+                int i = indexOf[r];
+                if (i < 0) continue;
+                var info = IcNewInfo.Invoke(ResultsList, new object?[] { r, null, i });
+                ScSelect.Invoke(sc, new object?[] { info, true });
+            }
+        }
+        finally
+        {
+            ScEnd.Invoke(sc, null);
+        }
+    }
+
+    private static readonly System.Reflection.PropertyInfo? LbAnchor = typeof(System.Windows.Controls.ListBox)
+        .GetProperty("AnchorItem", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
 
     private static T? FindVisualChild<T>(System.Windows.DependencyObject parent) where T : System.Windows.DependencyObject
     {
@@ -3226,9 +4241,10 @@ public partial class MainWindow : Window
 
         MenuDropdownButton.ToolTip = Loc.T("tip.menu");
         MinimizeButton.ToolTip     = Loc.T("tip.minimize");
-        MaximizeButton.ToolTip     = Loc.T("tip.maximize");
+        MaximizeButton.ToolTip     = Loc.T(WindowState == WindowState.Maximized ? "tip.restore" : "tip.maximize");
         CloseButton.ToolTip        = Loc.T("tip.close");
         SearchButton.ToolTip       = Loc.T("tip.search");
+        ClearSearchButton.ToolTip  = Loc.T("tip.clearSearch");
         
         Resources["TipDelete"]     = Loc.T("tip.delete");
         Resources["TipPin"]        = Loc.T("tip.pin");
@@ -3348,7 +4364,7 @@ public partial class MainWindow : Window
         var result = dlg.ShowDialog();
         if (result == true)
         {
-            if (dlg.HotkeyChanged)
+            if (dlg.HotkeyChanged || (_settings.GlobalHotkeyEnabled && _globalHotkey?.IsRegistered != true))
             {
                 if (_settings.GlobalHotkeyEnabled) RegisterGlobalHotkey();
                 else UnregisterGlobalHotkey();
@@ -3359,11 +4375,7 @@ public partial class MainWindow : Window
                 _engine.HideHiddenSystemItems = !_settings.ShowHiddenSystemItems;
                 _engine.ExcludedFolderNames = _settings.ExcludedFolders.ToArray();
                 if (!string.IsNullOrEmpty(_lastSearchQuery))
-                {
-                    if (SearchBox.Text != _lastSearchQuery)
-                        SearchBox.Text = _lastSearchQuery;
-                    RunSearch();
-                }
+                    RunSearch(queryOverride: _lastSearchQuery);
             }
 
             if (dlg.RemovableChanged)
@@ -3393,8 +4405,8 @@ public partial class MainWindow : Window
                 UpdateFooterSummary();
             }
 
-            if (!string.IsNullOrEmpty(SearchBox.Text))
-                RunSearch();
+            if (!string.IsNullOrEmpty(_lastSearchQuery))
+                RunSearch(queryOverride: _lastSearchQuery);
         }
         else
         {
@@ -3403,13 +4415,22 @@ public partial class MainWindow : Window
             {
                 if (DriveDetector.IsRemovable(slot.DriveLetter))
                 {
+                    _watcher.UnregisterVolume(slot.DriveLetter);
+                    for (int i = _preloaders.Count - 1; i >= 0; i--)
+                    {
+                        if (string.Equals(_preloaders[i].DriveLetter, slot.DriveLetter, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _preloaders[i].Stop();
+                            _preloaders.RemoveAt(i);
+                        }
+                    }
                     _multi.RemoveDrive(slot.DriveLetter);
                 }
             }
             UpdateFooterSummary();
 
-            if (!string.IsNullOrEmpty(SearchBox.Text))
-                RunSearch();
+            if (!string.IsNullOrEmpty(_lastSearchQuery))
+                RunSearch(queryOverride: _lastSearchQuery);
         }
     }
 
@@ -3455,12 +4476,15 @@ public partial class MainWindow : Window
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 }
 
-public sealed class SearchResultRow
+public sealed class SearchResultRow : System.ComponentModel.INotifyPropertyChanged
 {
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
     public required HdrTracer.Core.FileIndex SourceIndex { get; init; }
     public required int EntryIndex { get; init; }
     public required string Drive { get; init; }
     public required string Kind { get; init; }
+    public bool Picked { get; set; }
 
     private string? _name;
     private string? _path;
@@ -3469,7 +4493,8 @@ public sealed class SearchResultRow
     private long _sizeBytes;
     private DateTime _modifiedUtc;
     private bool _pathResolved;
-    private bool _metaResolved;
+    private volatile bool _metaResolved;
+    private long _sortKeySeen;
 
     private System.Windows.Media.ImageSource? _icon;
     private bool _iconResolved;
@@ -3482,12 +4507,39 @@ public sealed class SearchResultRow
     public DateTime ModifiedUtc { get { ResolveMeta(); return _modifiedUtc; } }
 
     public long SortSize
-        => _metaResolved ? _sizeBytes
-         : SourceIndex.HasMetadata(EntryIndex) ? SourceIndex.GetSize(EntryIndex) : 0;
+    {
+        get
+        {
+            long v;
+            if (Kind == "폴더") v = -1;
+            else if (_metaResolved) v = _sizeBytes;
+            else if (SourceIndex.HasMetadata(EntryIndex)) v = SourceIndex.GetSize(EntryIndex);
+            else { ResolveMeta(); v = _sizeBytes; }
+            _sortKeySeen = v;
+            return v;
+        }
+    }
 
     public DateTime SortModified
-        => _metaResolved ? _modifiedUtc
-         : SourceIndex.HasMetadata(EntryIndex) ? SourceIndex.GetModifiedUtc(EntryIndex) : DateTime.MinValue;
+    {
+        get
+        {
+            DateTime v;
+            if (_metaResolved) v = _modifiedUtc;
+            else if (SourceIndex.HasMetadata(EntryIndex)) v = SourceIndex.GetModifiedUtc(EntryIndex);
+            else { ResolveMeta(); v = _modifiedUtc; }
+            _sortKeySeen = v.Ticks;
+            return v;
+        }
+    }
+
+    public bool SortKeyChanged(bool bySize)
+    {
+        if (!SourceIndex.HasMetadata(EntryIndex)) return false;
+        if (bySize)
+            return Kind != "폴더" && SourceIndex.GetSize(EntryIndex) != _sortKeySeen;
+        return SourceIndex.GetModifiedUtc(EntryIndex).Ticks != _sortKeySeen;
+    }
 
     public System.Windows.Media.ImageSource? Icon
     {
@@ -3511,6 +4563,33 @@ public sealed class SearchResultRow
         _name = _pathResolved ? System.IO.Path.GetFileName(_path) : SourceIndex.GetName(EntryIndex);
     }
 
+    public void ApplyRename(string newPath)
+    {
+        _path = newPath;
+        _pathResolved = true;
+        _name = System.IO.Path.GetFileName(newPath);
+        _nameResolved = true;
+        _iconResolved = false;
+        _icon = null;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Name)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Path)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Icon)));
+    }
+
+    public bool RefreshMetaIfChanged()
+    {
+        if (!_metaResolved || !SourceIndex.HasMetadata(EntryIndex)) return false;
+        long size = Kind == "폴더" ? _sizeBytes : SourceIndex.GetSize(EntryIndex);
+        DateTime modified = SourceIndex.GetModifiedUtc(EntryIndex);
+        if (size == _sizeBytes && modified == _modifiedUtc) return false;
+        lock (this) { _metaResolved = false; }
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(SizeText)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ModifiedText)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(SizeBytes)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ModifiedUtc)));
+        return true;
+    }
+
     private void ResolvePath()
     {
         if (_pathResolved) return;
@@ -3523,20 +4602,20 @@ public sealed class SearchResultRow
     private void ResolveMeta()
     {
         if (_metaResolved) return;
-        _metaResolved = true;
+        lock (this)
+        {
+            if (_metaResolved) return;
+            ResolveMetaCore();
+            _metaResolved = true;
+        }
+    }
 
+    private void ResolveMetaCore()
+    {
         if (SourceIndex.HasMetadata(EntryIndex))
         {
             _sizeBytes = SourceIndex.GetSize(EntryIndex);
             _modifiedUtc = SourceIndex.GetModifiedUtc(EntryIndex);
-
-            if (_sizeBytes == 0 && Kind != "폴더")
-            {
-                ResolvePath();
-                var disk = HdrTracer.Core.FileInfoFetcher.Get(_path!);
-                if (disk.Found && disk.Size > 0)
-                    _sizeBytes = disk.Size;
-            }
 
             if (Kind != "폴더")
                 _sizeText = HdrTracer.Core.FileInfoFetcher.FormatSize(_sizeBytes);

@@ -47,6 +47,7 @@ public static class UsnCatchUp
 
         const int BufferSize = 256 * 1024;
         var buffer = new byte[BufferSize];
+        var refresh = new HashSet<ulong>();
 
         unsafe
         {
@@ -88,7 +89,7 @@ public static class UsnCatchUp
                         var rec = (Native.USN_RECORD_V2*)p;
                         if (rec->RecordLength == 0) break;
 
-                        ProcessRecord(index, rec, p);
+                        ProcessRecord(index, rec, p, refresh);
                         changes++;
                         p += rec->RecordLength;
                     }
@@ -96,10 +97,17 @@ public static class UsnCatchUp
             }
         }
 
+        foreach (ulong mftRef in refresh)
+            index.RefreshMetadataByMftRef(mftRef);
+
         return (endUsn, changes);
     }
 
-    private static unsafe void ProcessRecord(FileIndex index, Native.USN_RECORD_V2* rec, byte* recStart)
+    private const uint MetadataReasons = 0x1 | 0x2 | 0x4 | 0x8000 | Native.USN_REASON_FILE_CREATE;
+    private const uint HardLinkChange = 0x00010000;
+    private const uint BasicInfoChange = 0x00008000;
+
+    private static unsafe void ProcessRecord(FileIndex index, Native.USN_RECORD_V2* rec, byte* recStart, HashSet<ulong> refresh)
     {
         uint reason = rec->Reason;
         char* namePtr = (char*)(recStart + rec->FileNameOffset);
@@ -122,5 +130,22 @@ public static class UsnCatchUp
                 rec->FileReferenceNumber, rec->ParentFileReferenceNumber,
                 isDir, 0, isHiddenSystem);
         }
+        else if ((reason & HardLinkChange) != 0)
+        {
+            if (index.ApplyHardLinkChange(namePtr, nameLen,
+                    rec->FileReferenceNumber, rec->ParentFileReferenceNumber))
+                refresh.Add(rec->ParentFileReferenceNumber);
+        }
+
+        if ((reason & Native.USN_REASON_FILE_DELETE) == 0 && (reason & BasicInfoChange) != 0)
+            index.ApplyHiddenSystem(rec->FileReferenceNumber, isHiddenSystem);
+
+        if ((reason & Native.USN_REASON_FILE_DELETE) == 0 && (reason & MetadataReasons) != 0)
+            refresh.Add(rec->FileReferenceNumber);
+        else if ((reason & Native.USN_REASON_FILE_DELETE) != 0)
+            refresh.Remove(rec->FileReferenceNumber);
+
+        if ((reason & (Native.USN_REASON_FILE_CREATE | Native.USN_REASON_FILE_DELETE | Native.USN_REASON_RENAME_NEW_NAME)) != 0)
+            refresh.Add(rec->ParentFileReferenceNumber);
     }
 }

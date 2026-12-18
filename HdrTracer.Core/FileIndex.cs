@@ -34,6 +34,7 @@ public sealed class FileIndex
     private int _poolPos;
 
     private readonly Dictionary<ulong, int> _mftToIndex = new(InitialCapacity);
+    private Dictionary<ulong, int[]>? _linkGroups;
     private ulong[] _parentRefs = new ulong[InitialCapacity];
     private ushort[] _selfSeqs = new ushort[InitialCapacity];
 
@@ -41,6 +42,8 @@ public sealed class FileIndex
     private int _rankedCount;
     private int _renamedSinceRank;
     private int _rankBuilding;
+    private List<int>? _renamedDuringRank;
+    private readonly System.Threading.ManualResetEventSlim _rankDone = new(true);
 
     private readonly HashSet<int> _renamedSinceNgram = new();
 
@@ -63,6 +66,7 @@ public sealed class FileIndex
 
     /// <summary>폴더가 삭제된 적이 있어 하위 항목 정리가 필요한지.</summary>
     private bool _needOrphanPurge;
+    private List<int>? _nameTouched;
 
     private NgramIndex? _ngram;
     private int _ngramBuiltAtCount;
@@ -179,6 +183,10 @@ public sealed class FileIndex
 
     public bool NameRankReady => System.Threading.Volatile.Read(ref _rankedCount) > 0;
 
+    public bool NameRankBuilding => System.Threading.Volatile.Read(ref _rankBuilding) == 1;
+
+    public bool WaitNameRank(int timeoutMs) => _rankDone.Wait(timeoutMs);
+
     public int UnrankedEstimate => Math.Max(0, _count - System.Threading.Volatile.Read(ref _rankedCount)) + _renamedSinceRank;
 
     public (int[] Ranks, int Count) GetNameRankSnapshot()
@@ -191,62 +199,140 @@ public sealed class FileIndex
     public void BuildNameRank()
     {
         if (System.Threading.Interlocked.Exchange(ref _rankBuilding, 1) == 1) return;
+        _rankDone.Reset();
+        RunNameRankBuild();
+    }
+
+    public void StartNameRankBuild()
+    {
+        if (System.Threading.Interlocked.Exchange(ref _rankBuilding, 1) == 1) return;
+        _rankDone.Reset();
+        _ = System.Threading.Tasks.Task.Run(() =>
+        {
+            try { RunNameRankBuild(); } catch { }
+        });
+    }
+
+    private void RunNameRankBuild()
+    {
         try
         {
+            int n, live = 0;
+            char[] pool;
+            int[] order, offs;
+            ushort[] lens;
+
             lock (this)
             {
-                int n = _count;
-                var order = new int[n];
-                int live = 0;
+                n = _count;
+                pool = _pool;
+                order = new int[n];
                 for (int i = 0; i < n; i++)
                     if ((_entries[i].Flags & FlagDeleted) == 0) order[live++] = i;
 
-                var k0 = new ulong[live];
-                var k1 = new ulong[live];
-                var pos = new int[live];
+                offs = new int[live];
+                lens = new ushort[live];
                 for (int k = 0; k < live; k++)
                 {
-                    var s = GetNameSpan(order[k]);
-                    k0[k] = NamePrefix(s, 0);
-                    k1[k] = NamePrefix(s, 4);
-                    pos[k] = k;
+                    ref var e = ref _entries[order[k]];
+                    offs[k] = e.NameOffset;
+                    lens[k] = e.NameLength;
                 }
+                _renamedDuringRank = new List<int>();
+            }
 
-                Array.Sort(pos, (a, b) =>
-                {
-                    int c = k0[a].CompareTo(k0[b]);
-                    if (c != 0) return c;
-                    c = k1[a].CompareTo(k1[b]);
-                    if (c != 0) return c;
-                    return GetNameSpan(order[a]).CompareTo(GetNameSpan(order[b]), StringComparison.OrdinalIgnoreCase);
-                });
+            var k0 = new ulong[live];
+            var k1 = new ulong[live];
+            var pos = new int[live];
+            for (int k = 0; k < live; k++)
+            {
+                var s = pool.AsSpan(offs[k], lens[k]);
+                k0[k] = NaturalName.Prefix(s, 0);
+                k1[k] = NaturalName.Prefix(s, 4);
+                pos[k] = k;
+            }
 
-                var ranks = new int[n];
-                Array.Fill(ranks, -1);
-                for (int r = 0; r < live; r++) ranks[order[pos[r]]] = r;
+            Comparison<int> cmp = (a, b) =>
+            {
+                int c = k0[a].CompareTo(k0[b]);
+                if (c != 0) return c;
+                c = k1[a].CompareTo(k1[b]);
+                if (c != 0) return c;
+                c = NaturalName.Compare(pool.AsSpan(offs[a], lens[a]), pool.AsSpan(offs[b], lens[b]));
+                return c != 0 ? c : a.CompareTo(b);
+            };
+            pos = ParallelSort(pos, cmp);
+
+            var ranks = new int[n];
+            Array.Fill(ranks, -1);
+            for (int r = 0; r < live; r++) ranks[order[pos[r]]] = r;
+
+            lock (this)
+            {
+                var renamed = _renamedDuringRank!;
+                foreach (int idx in renamed)
+                    if ((uint)idx < (uint)n) ranks[idx] = -1;
 
                 _nameRank = ranks;
-                _renamedSinceRank = 0;
+                _renamedSinceRank = renamed.Count;
+                _renamedDuringRank = null;
                 System.Threading.Volatile.Write(ref _rankedCount, n);
             }
         }
         finally
         {
+            if (_renamedDuringRank is not null)
+                lock (this) _renamedDuringRank = null;
             System.Threading.Volatile.Write(ref _rankBuilding, 0);
+            _rankDone.Set();
         }
     }
 
-    private static ulong NamePrefix(ReadOnlySpan<char> s, int start)
+    private static int[] ParallelSort(int[] items, Comparison<int> cmp)
     {
-        ulong k = 0;
-        for (int i = 0; i < 4; i++)
+        int n = items.Length;
+        int parts = Math.Clamp(Environment.ProcessorCount - 1, 1, 16);
+        if (n < 100_000 || parts == 1)
         {
-            int p = start + i;
-            char c = p < s.Length ? char.ToUpperInvariant(s[p]) : '\0';
-            k = (k << 16) | c;
+            Array.Sort(items, cmp);
+            return items;
         }
-        return k;
+
+        var comparer = Comparer<int>.Create(cmp);
+        var starts = new int[parts + 1];
+        for (int p = 0; p <= parts; p++) starts[p] = (int)((long)n * p / parts);
+
+        System.Threading.Tasks.Parallel.For(0, parts, p =>
+            Array.Sort(items, starts[p], starts[p + 1] - starts[p], comparer));
+
+        var src = items;
+        var dst = new int[n];
+        var runs = new List<int>(starts);
+        while (runs.Count > 2)
+        {
+            int pairs = (runs.Count - 1) / 2;
+            var next = new List<int>(pairs + 2) { 0 };
+            var from = src;
+            var to = dst;
+            var cur = runs;
+            System.Threading.Tasks.Parallel.For(0, (cur.Count - 1 + 1) / 2, q =>
+            {
+                int lo = cur[2 * q];
+                int mid = cur[Math.Min(2 * q + 1, cur.Count - 1)];
+                int hi = cur[Math.Min(2 * q + 2, cur.Count - 1)];
+                int i = lo, j = mid, k = lo;
+                while (i < mid && j < hi) to[k++] = cmp(from[i], from[j]) <= 0 ? from[i++] : from[j++];
+                while (i < mid) to[k++] = from[i++];
+                while (j < hi) to[k++] = from[j++];
+            });
+            for (int q = 2; q < cur.Count; q += 2) next.Add(cur[q]);
+            if ((cur.Count - 1) % 2 == 1) next.Add(cur[cur.Count - 1]);
+            runs = next;
+            (src, dst) = (dst, src);
+        }
+        return src;
     }
+
     public int ShadowedDuplicateCount { get; private set; }
 
     private int RemoveShadowedDuplicates()
@@ -414,6 +500,7 @@ public sealed class FileIndex
             MftRef      = key
         };
         _mftToIndex[key] = _count;
+        (_nameTouched ??= new List<int>()).Add(_count);
         _poolPos += nameLen;
         if (isDir) DirCount++; else FileCount++;
         _count++;
@@ -421,8 +508,98 @@ public sealed class FileIndex
 
     public void RemoveByMftRef(ulong mftRef)
     {
-        if (_mftToIndex.TryGetValue(mftRef & MftRefMask, out int idx))
-            MarkDeleted(idx);
+        ulong key = mftRef & MftRefMask;
+        if (!_mftToIndex.TryGetValue(key, out int idx)) return;
+        MarkDeleted(idx);
+        _linkGroups ??= BuildLinkGroups();
+        if (!_linkGroups.TryGetValue(key, out var group)) return;
+        foreach (int o in group)
+        {
+            if (o == idx || (_entries[o].Flags & FlagDeleted) != 0) continue;
+            _entries[o].Flags |= FlagDeleted;
+            DecrementCount(false);
+        }
+    }
+
+    public unsafe bool ApplyHardLinkChange(char* namePtr, int nameLen, ulong mftRef, ulong parentRef)
+    {
+        ulong key = mftRef & MftRefMask;
+        if (!_mftToIndex.TryGetValue(key, out int primary)) return false;
+        if ((_entries[primary].Flags & FlagDirectory) != 0) return false;
+        if (!_mftToIndex.TryGetValue(parentRef & MftRefMask, out int parentIdx)) return false;
+
+        var name = new ReadOnlySpan<char>(namePtr, nameLen);
+        _linkGroups ??= BuildLinkGroups();
+        int[] group = _linkGroups.TryGetValue(key, out var g) ? g : new[] { primary };
+
+        int found = -1;
+        foreach (int o in group)
+        {
+            if ((_entries[o].Flags & FlagDeleted) != 0) continue;
+            if (_entries[o].ParentIndex != parentIdx) continue;
+            if (!GetNameSpan(o).Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+            found = o;
+            break;
+        }
+
+        string? parentPath = GetFullPath(parentIdx);
+        if (string.IsNullOrEmpty(parentPath)) return false;
+        string path = parentPath[^1] == '\\' ? parentPath + name.ToString() : parentPath + "\\" + name.ToString();
+        string probe = path.Length >= 248 ? "\\\\?\\" + path : path;
+        bool exists = File.Exists(probe);
+
+        if (exists && found < 0)
+        {
+            if (_count == _entries.Length)
+                Array.Resize(ref _entries, _entries.Length * 2);
+            EnsurePoolCapacity(nameLen);
+            fixed (char* poolPtr = _pool)
+            {
+                Buffer.MemoryCopy(namePtr, poolPtr + _poolPos,
+                    (_pool.Length - _poolPos) * sizeof(char),
+                    nameLen * sizeof(char));
+            }
+            ushort flags = (ushort)(_entries[primary].Flags & FlagHiddenSystem);
+            if ((flags & FlagHiddenSystem) != 0 || (_entries[parentIdx].Flags & FlagHiddenSystemEffective) != 0)
+                flags |= FlagHiddenSystemEffective;
+            _entries[_count] = new Entry
+            {
+                NameOffset    = _poolPos,
+                NameLength    = (ushort)nameLen,
+                Flags         = flags,
+                ParentIndex   = parentIdx,
+                Size          = _entries[primary].Size,
+                ModifiedTicks = _entries[primary].ModifiedTicks,
+                MftRef        = key
+            };
+            var grown = new int[group.Length + 1];
+            group.CopyTo(grown, 0);
+            grown[^1] = _count;
+            _linkGroups[key] = grown;
+            (_nameTouched ??= new List<int>()).Add(_count);
+            _poolPos += nameLen;
+            FileCount++;
+            _count++;
+            return true;
+        }
+
+        if (!exists && found >= 0)
+        {
+            int next = -1;
+            foreach (int o in group)
+            {
+                if (o == found || (_entries[o].Flags & FlagDeleted) != 0) continue;
+                next = o;
+                break;
+            }
+            if (next < 0) return false;
+            _entries[found].Flags |= FlagDeleted;
+            DecrementCount(false);
+            if (found == primary) _mftToIndex[key] = next;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -459,9 +636,10 @@ public sealed class FileIndex
     {
         lock (this)
         {
-            if (!_needOrphanPurge) return false;
+            bool dupRemoved = PurgeTouchedDuplicates();
+            if (!_needOrphanPurge) return dupRemoved;
             _needOrphanPurge = false;
-            if (_count == 0) return false;
+            if (_count == 0) return dupRemoved;
 
             // 0 = 미확인, 1 = 삭제됨(자신 또는 조상), 2 = 살아 있음
             var memo = new byte[_count];
@@ -512,8 +690,57 @@ public sealed class FileIndex
             // (휴지통으로 옮겨진 항목이 그 안에서 감춰지는 것이 이 계산의 효과다)
             PropagateHiddenSystem();
 
-            return purged > 0;
+            return purged > 0 || dupRemoved;
         }
+    }
+
+    private bool PurgeTouchedDuplicates()
+    {
+        var touched = _nameTouched;
+        if (touched is null || touched.Count == 0) return false;
+        _nameTouched = null;
+
+        var byParent = new Dictionary<int, List<int>>();
+        foreach (int t in touched)
+        {
+            if ((uint)t >= (uint)_count) continue;
+            ref var e = ref _entries[t];
+            if ((e.Flags & FlagDeleted) != 0 || e.ParentIndex < 0) continue;
+            if (!byParent.TryGetValue(e.ParentIndex, out var list))
+                byParent[e.ParentIndex] = list = new List<int>(1);
+            if (!list.Contains(t)) list.Add(t);
+        }
+        if (byParent.Count == 0) return false;
+
+        List<(int A, int B)>? pairs = null;
+        for (int i = 0; i < _count; i++)
+        {
+            ref var e = ref _entries[i];
+            if ((e.Flags & FlagDeleted) != 0) continue;
+            if (!byParent.TryGetValue(e.ParentIndex, out var list)) continue;
+            var name = _pool.AsSpan(e.NameOffset, e.NameLength);
+            foreach (int t in list)
+            {
+                if (t == i) continue;
+                ref var f = ref _entries[t];
+                if (!name.Equals(_pool.AsSpan(f.NameOffset, f.NameLength), StringComparison.OrdinalIgnoreCase)) continue;
+                if (t < i && list.Contains(i)) continue;
+                (pairs ??= new List<(int, int)>()).Add((t, i));
+            }
+        }
+        if (pairs is null) return false;
+
+        int removed = 0;
+        foreach (var (a, b) in pairs)
+        {
+            if ((_entries[a].Flags & FlagDeleted) != 0 || (_entries[b].Flags & FlagDeleted) != 0) continue;
+            ulong real = QueryFileId(GetFullPath(a)) & MftRefMask;
+            if (real == 0) continue;
+            if (real == _entries[a].MftRef) { MarkDeleted(b); removed++; }
+            else if (real == _entries[b].MftRef) { MarkDeleted(a); removed++; }
+            else { MarkDeleted(a); MarkDeleted(b); removed += 2; }
+        }
+        return removed > 0;
     }
 
     /// <summary>
@@ -545,6 +772,7 @@ public sealed class FileIndex
         _entries[idx].NameOffset = _poolPos;
         _entries[idx].NameLength = (ushort)nameLen;
         _poolPos += nameLen;
+        (_nameTouched ??= new List<int>()).Add(idx);
 
         if (nameChanged && idx < _ngramBuiltAtCount) _renamedSinceNgram.Add(idx);
 
@@ -554,6 +782,7 @@ public sealed class FileIndex
             ranks[idx] = -1;
             _renamedSinceRank++;
         }
+        _renamedDuringRank?.Add(idx);
 
         // ── 부모(위치) 갱신 ──
         ulong parentKey = parentRef & MftRefMask;
@@ -640,10 +869,107 @@ public sealed class FileIndex
         return (_entries[index].Flags & FlagHiddenSystemEffective) != 0;
     }
 
+    public bool ApplyHiddenSystem(ulong mftRef, bool isHiddenSystem)
+    {
+        lock (this)
+        {
+            if (!_mftToIndex.TryGetValue(mftRef & MftRefMask, out int idx)) return false;
+            int parentIdx = _entries[idx].ParentIndex;
+            if (parentIdx < 0) return false;
+            bool had = (_entries[idx].Flags & FlagHiddenSystem) != 0;
+            if (had == isHiddenSystem) return false;
+
+            if (isHiddenSystem) _entries[idx].Flags |= FlagHiddenSystem;
+            else                _entries[idx].Flags &= unchecked((ushort)~FlagHiddenSystem);
+
+            bool effective = isHiddenSystem || (_entries[parentIdx].Flags & FlagHiddenSystemEffective) != 0;
+            if (effective) _entries[idx].Flags |= FlagHiddenSystemEffective;
+            else           _entries[idx].Flags &= unchecked((ushort)~FlagHiddenSystemEffective);
+
+            if ((_entries[idx].Flags & FlagDirectory) != 0) _needOrphanPurge = true;
+            return true;
+        }
+    }
+
     public int GetParentIndex(int index)
     {
         if ((uint)index >= (uint)_count) return -1;
         return _entries[index].ParentIndex;
+    }
+
+    public void RefreshMetadataByMftRef(ulong mftRef)
+    {
+        lock (this)
+        {
+            if (!_mftToIndex.TryGetValue(mftRef & MftRefMask, out int idx)) return;
+            if (!TryReadMetadata(idx, mftRef, out long size, out long ticks)) return;
+            ApplyMetadataToLinks(idx, size, ticks);
+        }
+    }
+
+    private void ApplyMetadataToLinks(int idx, long size, long ticks)
+    {
+        bool isDir = (_entries[idx].Flags & FlagDirectory) != 0;
+        _entries[idx].Size = isDir ? 0 : size;
+        _entries[idx].ModifiedTicks = ticks;
+        if (isDir) return;
+        _linkGroups ??= BuildLinkGroups();
+        if (!_linkGroups.TryGetValue(_entries[idx].MftRef, out var group)) return;
+        foreach (int o in group)
+        {
+            if (o == idx || (_entries[o].Flags & FlagDeleted) != 0) continue;
+            _entries[o].Size = size;
+            _entries[o].ModifiedTicks = ticks;
+        }
+    }
+
+    private Dictionary<ulong, int[]> BuildLinkGroups()
+    {
+        var tmp = new Dictionary<ulong, List<int>>();
+        for (int i = 0; i < _count; i++)
+        {
+            if ((_entries[i].Flags & (FlagDeleted | FlagDirectory)) != 0) continue;
+            ulong key = _entries[i].MftRef;
+            if (!_mftToIndex.TryGetValue(key, out int primary) || primary == i) continue;
+            if (!tmp.TryGetValue(key, out var list))
+            {
+                list = new List<int> { primary };
+                tmp[key] = list;
+            }
+            list.Add(i);
+        }
+        var groups = new Dictionary<ulong, int[]>(tmp.Count);
+        foreach (var (key, list) in tmp) groups[key] = list.ToArray();
+        return groups;
+    }
+
+    private bool TryReadMetadata(int idx, ulong mftRef, out long size, out long ticks)
+    {
+        size = 0;
+        ticks = 0;
+        string? path = GetFullPath(idx);
+        if (string.IsNullOrEmpty(path)) return false;
+        var info = FileInfoFetcher.Get(path);
+        if (info.Found)
+        {
+            size = info.Size;
+            ticks = info.ModifiedUtc.Ticks;
+            return true;
+        }
+        int p = _entries[idx].ParentIndex;
+        ulong parentRef = (uint)p < (uint)_count ? _entries[p].MftRef : ulong.MaxValue;
+        return MftRecordMeta.TryGet(DriveLetter, mftRef, parentRef, GetNameSpan(idx), out size, out ticks);
+    }
+
+    public void EnsureMetadata(int index)
+    {
+        if ((uint)index >= (uint)_count || _entries[index].ModifiedTicks != 0) return;
+        lock (this)
+        {
+            if (_entries[index].ModifiedTicks != 0) return;
+            if (!TryReadMetadata(index, _entries[index].MftRef, out long size, out long ticks)) return;
+            ApplyMetadataToLinks(index, size, ticks);
+        }
     }
 
     public void SetMetadata(int index, long size, DateTime modifiedUtc)
@@ -731,6 +1057,7 @@ public sealed class FileIndex
             // 어긋난 값을 캐시에 남기지 않는다. 한 번 잘못 저장되면
             // 다음 실행마다 그 값을 다시 읽어 계속 이어진다.
             if (!CountsLookSane()) RecountLive();
+            if (_needOrphanPurge) PurgeOrphansIfNeeded();
 
             bw.Write(_count);
             bw.Write(_poolPos);

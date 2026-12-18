@@ -105,6 +105,28 @@
             </Setter>
         </Style>
 
+
+        <Style x:Key="HistoryActionButtonStyle" TargetType="Button">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#505054"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#606064"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Window.InputBindings>
@@ -252,6 +274,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
                     <TextBox x:Name="SearchBox"
@@ -293,8 +316,45 @@
                                VerticalAlignment="Center"
                                IsHitTestVisible="False"/>
 
-                    <Button x:Name="SearchButton"
+                    <Button x:Name="ClearSearchButton"
                             Grid.Column="1"
+                            Click="ClearSearchButton_Click"
+                            FocusVisualStyle="{StaticResource AppFocusVisual}"
+                            Visibility="Collapsed"
+                            Content="&#xE711;"
+                            FontFamily="Segoe MDL2 Assets"
+                            FontSize="12"
+                            Foreground="#CCCCCC"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            Width="32"
+                            Height="26">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="Bd"
+                                                    Background="{TemplateBinding Background}"
+                                                    CornerRadius="4">
+                                                <ContentPresenter HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#3E3E42"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+
+                    <Button x:Name="SearchButton"
+                            Grid.Column="2"
                             Click="SearchButton_Click"
                             FocusVisualStyle="{StaticResource AppFocusVisual}"
                             Content="&#xE721;"
@@ -397,6 +457,7 @@
                                             Content="{Binding PinGlyph}"
                                             Tag="{Binding}"
                                             Click="HistoryPin_Click"
+                                            Style="{StaticResource HistoryActionButtonStyle}"
                                             FontFamily="Segoe MDL2 Assets"
                                             FontSize="10"
                                             Foreground="#888"
@@ -409,6 +470,7 @@
                                             Content="&#xE711;"
                                             Tag="{Binding}"
                                             Click="HistoryDelete_Click"
+                                            Style="{StaticResource HistoryActionButtonStyle}"
                                             FontFamily="Segoe MDL2 Assets"
                                             FontSize="10"
                                             Foreground="#888"
@@ -618,6 +680,9 @@
                                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowHoverBrush}"/>
                                                 </Trigger>
                                                 <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#094771"/>
+                                                </Trigger>
+                                                <Trigger Property="Tag" Value="P">
                                                     <Setter TargetName="Bd" Property="Background" Value="#094771"/>
                                                 </Trigger>
                                             </ControlTemplate.Triggers>

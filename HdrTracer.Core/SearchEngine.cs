@@ -250,6 +250,9 @@ public sealed class SearchEngine
 
         if (f.SizeMin >= 0 || f.SizeMax >= 0)
         {
+            if (index.IsDirectory(entryIndex)) return false;
+            index.EnsureMetadata(entryIndex);
+            if (!index.HasMetadata(entryIndex)) return false;
             long size = index.GetSize(entryIndex);
             if (f.SizeMin >= 0 && size <= f.SizeMin) return false;
             if (f.SizeMax >= 0 && size >= f.SizeMax) return false;
@@ -257,6 +260,8 @@ public sealed class SearchEngine
 
         if (f.DateMinTicks > 0 || f.DateMaxTicks > 0)
         {
+            index.EnsureMetadata(entryIndex);
+            if (!index.HasMetadata(entryIndex)) return false;
             long ticks = index.GetModifiedUtc(entryIndex).Ticks;
             if (f.DateMinTicks > 0 && ticks < f.DateMinTicks) return false;
             if (f.DateMaxTicks > 0 && ticks >= f.DateMaxTicks) return false;

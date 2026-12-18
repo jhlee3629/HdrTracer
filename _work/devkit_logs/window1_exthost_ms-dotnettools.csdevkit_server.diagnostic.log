@@ -1,0 +1,292 @@
+Diagnostics Information: 0 : [Data Model] DataModelSharedState constructed, subscribing to environment state
+Diagnostics Information: 0 : [Data Model] OnEnvironmentStateChanged 0 projects, 0 solutions, version=0
+Diagnostics Information: 0 : Data Model: Environment update contains no active projects.
+Diagnostics Information: 0 : [RoslynHost] Consumer loop started.
+Diagnostics Information: 0 : [ResxGenerator] Initializing ResX code generator service
+Diagnostics Information: 0 : [Data Model] Roslyn workspace projection complete for environment 0.
+Diagnostics Information: 0 : [DotnetHostResolver] Process PATH configured to use blessed dotnet host 'C:\Program Files\dotnet\dotnet.exe'.
+Diagnostics Information: 0 : [WorkspaceRefresh] Dotnet host path set: C:\Program Files\dotnet\dotnet.exe
+Diagnostics Information: 0 : [WorkspaceRefresh] Dotnet host environment set: DOTNET_HOST_PATH, DOTNET_INSTALL_DIR, DOTNET_MULTILEVEL_LOOKUP, DOTNET_ROOT, DOTNET_ROOT(x86), DOTNET_ROOT_ARM, DOTNET_ROOT_ARM64, DOTNET_ROOT_X64, DOTNET_ROOT_X86, Path
+Diagnostics Information: 3 : Listening started.
+Diagnostics Information: 8 : {"id":2,"method":"watch"}
+Diagnostics Information: 7 : {"id":2}
+Diagnostics Information: 11 : Received result for request "2".
+Diagnostics Information: 8 : {"id":3,"method":"watch"}
+Diagnostics Information: 7 : {"id":3}
+Diagnostics Information: 11 : Received result for request "3".
+Diagnostics Information: 8 : {"id":4,"method":"watch"}
+Diagnostics Information: 7 : {"id":4}
+Diagnostics Information: 11 : Received result for request "4".
+Diagnostics Information: 8 : {"id":5,"method":"watch"}
+Diagnostics Information: 7 : {"id":5}
+Diagnostics Information: 11 : Received result for request "5".
+Diagnostics Information: 8 : {"id":6,"method":"watch"}
+Diagnostics Information: 7 : {"id":6}
+Diagnostics Information: 11 : Received result for request "6".
+Diagnostics Information: 8 : {"id":7,"method":"watch"}
+Diagnostics Information: 7 : {"id":7}
+Diagnostics Information: 11 : Received result for request "7".
+Diagnostics Information: 8 : {"id":8,"method":"watch"}
+Diagnostics Information: 7 : {"id":8}
+Diagnostics Information: 11 : Received result for request "8".
+Diagnostics Information: 8 : {"id":9,"method":"watch"}
+Diagnostics Information: 7 : {"id":9}
+Diagnostics Information: 11 : Received result for request "9".
+Diagnostics Information: 0 : [EnvironmentLifetime] Superseding workspace environment: environment version changed from 0 to 1 (0 previous project(s), 3 active project(s))
+Diagnostics Information: 0 : [WorkspaceRefresh] Invalidating active workspace refreshes: environment version changed from 0 to 1 (0 previous project(s), 3 active project(s))
+Diagnostics Information: 8 : {"id":10,"method":"watch"}
+Diagnostics Information: 7 : {"id":10}
+Diagnostics Information: 11 : Received result for request "10".
+Diagnostics Information: 0 : [Data Model] OnEnvironmentStateChanged 3 projects, 1 solution, version=1
+Diagnostics Information: 0 : [WorkspaceLoader] Discovered 3 C# projects
+Diagnostics Information: 0 : [WorkspaceLoader] Active document: MainWindow.xaml.cs
+Diagnostics Information: 0 : [WorkspaceLoader] Prioritizing active project dependency closure: HdrTracer.csproj
+Diagnostics Information: 0 : [WorkspaceLoader] Starting: Load 3 project caches
+Diagnostics Information: 0 : [WorkspaceLoader] Active closure ready: broadcasting 2 project(s) in active closure (2858ms cache load so far)
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [WorkspaceLoader] Completed: Load 3 project caches (2886ms) - 3 loaded, 0 skipped by marker, 0 missing cache
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 8 : {"id":11,"method":"watch"}
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 7 : {"id":11}
+Diagnostics Information: 11 : Received result for request "11".
+Diagnostics Information: 8 : {"id":12,"method":"watch"}
+Diagnostics Information: 7 : {"id":12}
+Diagnostics Information: 11 : Received result for request "12".
+Diagnostics Information: 8 : {"id":13,"method":"watch"}
+Diagnostics Information: 0 : [NuGetVulnerabilityService] CheckForVulnerabilities: d:\VSCWorkSpace\HdrTracer_C#
+Diagnostics Information: 7 : {"id":13}
+Diagnostics Information: 11 : Received result for request "13".
+Diagnostics Information: 8 : {"id":14,"method":"watch"}
+Diagnostics Information: 7 : {"id":14}
+Diagnostics Information: 11 : Received result for request "14".
+Diagnostics Information: 8 : {"id":15,"method":"watch"}
+Diagnostics Information: 7 : {"id":15}
+Diagnostics Information: 11 : Received result for request "15".
+Diagnostics Information: 8 : {"id":16,"method":"watch"}
+Diagnostics Information: 7 : {"id":16}
+Diagnostics Information: 11 : Received result for request "16".
+Diagnostics Information: 0 : [WorkspaceRefresh] Scheduling background workspace reconciliation for 3 projects (unioned across pending batches, environmentVersion=1)
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [WorkspaceRefresh] Plan: restore=None, dtb=ProjectSet, foldRestoreIntoDtb=False, projects=3, dirtyRestoreProjects=0, reason=restore inputs are up to date
+Diagnostics Information: 0 : [WorkspaceRefresh] Starting: Background workspace reconciliation DTB for 3 projects
+Diagnostics Information: 0 : [DTB] Solution evaluation context: 'D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.sln'; working directory: 'D:\VSCWorkSpace\HdrTracer_C#'.
+Diagnostics Information: 0 : [DTB] Starting background workspace reconciliation DTB for 3 projects
+Diagnostics Information: 0 : [RoslynHost] Creating 3 workspace project(s), active project: HdrTracer.csproj (refs-first ordering with 4 groups)
+Diagnostics Information: 0 : [RoslynHost] Active-projection state: activeProject='HdrTracer.csproj', trackerActive=True, envVersion=1, addedProjects=3.
+Diagnostics Information: 0 : [RoslynHost] TTI finalize: result='ready', emitted operationprogressready (activeProject='HdrTracer.csproj', slicesReady=1/1, durationMs=2326, projectsLoaded=3, envVersion=1).
+Diagnostics Information: 0 : [Data Model] Roslyn workspace projection complete for environment 1.
+Diagnostics Information: 0 : [DTB] Completed background workspace reconciliation DTB for 3 projects in 4387 ms - succeeded
+Diagnostics Information: 0 : [WorkspaceRefresh] Completed: Background workspace reconciliation DTB for 3 projects (4387ms) - succeeded
+Diagnostics Information: 0 : [ProjectData] Reconciliation summary
+  Result: Completed
+  Attempts: 1; last exit code: 0
+  Availability: 3/3 available; 0 unavailable; 0 unsupported
+  Refresh health: healthy
+  Unavailable outcomes: restore blocked=0; build failed=0; no output=0; evidence lost=0; recovery deferred=0
+  Binlogs: none
+  Representative diagnostics: none
+  Existing project data remains available; inspect the diagnostics above before the next explicit refresh.
+Diagnostics Information: 0 : [WorkspaceRefresh] Background workspace reconciliation completed for environment version 1
+Diagnostics Information: 0 : [NuGetVulnerabilityService] CheckForVulnerabilities: d:\VSCWorkSpace\HdrTracer_C#
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list started (pid=3532)
+Diagnostics Information: 0 : [NuGetVulnerabilityService] CheckForVulnerabilities: d:\VSCWorkSpace\HdrTracer_C#
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list started (pid=11272)
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list succeeded
+Diagnostics Information: 0 : [ServerLifetime] Cancelling server session: parent transport disconnected (activeOperations=0)
+Diagnostics Information: 13 : Connection closing (RemotePartyTerminated: Reached end of stream.). 
+Diagnostics Warning: 0 : [FileWatcher] The file watcher service channel closed; existing watches have ended, and the next watch opens a new channel
+Diagnostics Information: 0 : [Data Model] DataModelSharedState constructed, subscribing to environment state
+Diagnostics Information: 0 : [Data Model] OnEnvironmentStateChanged 0 projects, 0 solutions, version=0
+Diagnostics Information: 0 : Data Model: Environment update contains no active projects.
+Diagnostics Information: 0 : [RoslynHost] Consumer loop started.
+Diagnostics Information: 0 : [ResxGenerator] Initializing ResX code generator service
+Diagnostics Information: 0 : [Data Model] Roslyn workspace projection complete for environment 0.
+Diagnostics Information: 0 : [DotnetHostResolver] Process PATH configured to use blessed dotnet host 'C:\Program Files\dotnet\dotnet.exe'.
+Diagnostics Information: 0 : [WorkspaceRefresh] Dotnet host path set: C:\Program Files\dotnet\dotnet.exe
+Diagnostics Information: 0 : [WorkspaceRefresh] Dotnet host environment set: DOTNET_HOST_PATH, DOTNET_INSTALL_DIR, DOTNET_MULTILEVEL_LOOKUP, DOTNET_ROOT, DOTNET_ROOT(x86), DOTNET_ROOT_ARM, DOTNET_ROOT_ARM64, DOTNET_ROOT_X64, DOTNET_ROOT_X86, Path
+Diagnostics Information: 3 : Listening started.
+Diagnostics Information: 8 : {"id":2,"method":"watch"}
+Diagnostics Information: 7 : {"id":2}
+Diagnostics Information: 11 : Received result for request "2".
+Diagnostics Information: 8 : {"id":3,"method":"watch"}
+Diagnostics Information: 7 : {"id":3}
+Diagnostics Information: 11 : Received result for request "3".
+Diagnostics Information: 8 : {"id":4,"method":"watch"}
+Diagnostics Information: 7 : {"id":4}
+Diagnostics Information: 11 : Received result for request "4".
+Diagnostics Information: 8 : {"id":5,"method":"watch"}
+Diagnostics Information: 7 : {"id":5}
+Diagnostics Information: 11 : Received result for request "5".
+Diagnostics Information: 8 : {"id":6,"method":"watch"}
+Diagnostics Information: 7 : {"id":6}
+Diagnostics Information: 11 : Received result for request "6".
+Diagnostics Information: 8 : {"id":7,"method":"watch"}
+Diagnostics Information: 7 : {"id":7}
+Diagnostics Information: 11 : Received result for request "7".
+Diagnostics Information: 8 : {"id":8,"method":"watch"}
+Diagnostics Information: 7 : {"id":8}
+Diagnostics Information: 11 : Received result for request "8".
+Diagnostics Information: 8 : {"id":9,"method":"watch"}
+Diagnostics Information: 7 : {"id":9}
+Diagnostics Information: 11 : Received result for request "9".
+Diagnostics Information: 0 : [EnvironmentLifetime] Superseding workspace environment: environment version changed from 0 to 1 (0 previous project(s), 3 active project(s))
+Diagnostics Information: 0 : [WorkspaceRefresh] Invalidating active workspace refreshes: environment version changed from 0 to 1 (0 previous project(s), 3 active project(s))
+Diagnostics Information: 8 : {"id":10,"method":"watch"}
+Diagnostics Information: 0 : [Data Model] OnEnvironmentStateChanged 3 projects, 1 solution, version=1
+Diagnostics Information: 0 : [WorkspaceLoader] Discovered 3 C# projects
+Diagnostics Information: 7 : {"id":10}
+Diagnostics Information: 11 : Received result for request "10".
+Diagnostics Information: 0 : [WorkspaceLoader] Active document: MainWindow.xaml.cs
+Diagnostics Information: 0 : [WorkspaceLoader] Prioritizing active project dependency closure: HdrTracer.csproj
+Diagnostics Information: 0 : [WorkspaceLoader] Starting: Load 3 project caches
+Diagnostics Information: 0 : [WorkspaceLoader] Active closure ready: broadcasting 2 project(s) in active closure (605ms cache load so far)
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [WorkspaceLoader] Completed: Load 3 project caches (611ms) - 3 loaded, 0 skipped by marker, 0 missing cache
+Diagnostics Information: 8 : {"id":11,"method":"watch"}
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 7 : {"id":11}
+Diagnostics Information: 11 : Received result for request "11".
+Diagnostics Information: 8 : {"id":12,"method":"watch"}
+Diagnostics Information: 7 : {"id":12}
+Diagnostics Information: 11 : Received result for request "12".
+Diagnostics Information: 8 : {"id":13,"method":"watch"}
+Diagnostics Information: 7 : {"id":13}
+Diagnostics Information: 11 : Received result for request "13".
+Diagnostics Information: 8 : {"id":14,"method":"watch"}
+Diagnostics Information: 7 : {"id":14}
+Diagnostics Information: 11 : Received result for request "14".
+Diagnostics Information: 8 : {"id":15,"method":"watch"}
+Diagnostics Information: 7 : {"id":15}
+Diagnostics Information: 11 : Received result for request "15".
+Diagnostics Information: 8 : {"id":16,"method":"watch"}
+Diagnostics Information: 7 : {"id":16}
+Diagnostics Information: 11 : Received result for request "16".
+Diagnostics Information: 0 : [WorkspaceRefresh] Scheduling background workspace reconciliation for 3 projects (unioned across pending batches, environmentVersion=1)
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [WorkspaceRefresh] Plan: restore=None, dtb=ProjectSet, foldRestoreIntoDtb=False, projects=3, dirtyRestoreProjects=0, reason=restore inputs are up to date
+Diagnostics Information: 0 : [WorkspaceRefresh] Starting: Background workspace reconciliation DTB for 3 projects
+Diagnostics Information: 0 : [DTB] Solution evaluation context: 'D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.sln'; working directory: 'D:\VSCWorkSpace\HdrTracer_C#'.
+Diagnostics Information: 0 : [DTB] Starting background workspace reconciliation DTB for 3 projects
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 2).
+Diagnostics Information: 0 : [DTB] Completed background workspace reconciliation DTB for 3 projects in 2630 ms - succeeded
+Diagnostics Information: 0 : [WorkspaceRefresh] Completed: Background workspace reconciliation DTB for 3 projects (2630ms) - succeeded
+Diagnostics Information: 0 : [RoslynHost] Creating 3 workspace project(s), active project: HdrTracer.csproj (refs-first ordering with 4 groups)
+Diagnostics Information: 0 : [RoslynHost] Active-projection state: activeProject='HdrTracer.csproj', trackerActive=True, envVersion=1, addedProjects=3.
+Diagnostics Information: 0 : [ProjectData] Reconciliation summary
+  Result: Completed
+  Attempts: 1; last exit code: 0
+  Availability: 3/3 available; 0 unavailable; 0 unsupported
+  Refresh health: healthy
+  Unavailable outcomes: restore blocked=0; build failed=0; no output=0; evidence lost=0; recovery deferred=0
+  Binlogs: none
+  Representative diagnostics: none
+  Existing project data remains available; inspect the diagnostics above before the next explicit refresh.
+Diagnostics Information: 0 : [WorkspaceRefresh] Background workspace reconciliation completed for environment version 1
+Diagnostics Information: 0 : [NuGetVulnerabilityService] CheckForVulnerabilities: d:\VSCWorkSpace\HdrTracer_C#
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list started (pid=7420)
+Diagnostics Information: 0 : [RoslynHost] TTI finalize: result='ready', emitted operationprogressready (activeProject='HdrTracer.csproj', slicesReady=1/1, durationMs=779, projectsLoaded=3, envVersion=1).
+Diagnostics Information: 0 : [Data Model] Roslyn workspace projection complete for environment 1.
+Diagnostics Information: 0 : [NuGetVulnerabilityService] CheckForVulnerabilities: d:\VSCWorkSpace\HdrTracer_C#
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list started (pid=3448)
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list succeeded
+Diagnostics Information: 13 : Connection closing (RemotePartyTerminated: Reached end of stream.). 
+Diagnostics Information: 0 : [ServerLifetime] Cancelling server session: parent transport disconnected (activeOperations=0)
+Diagnostics Warning: 0 : [FileWatcher] The file watcher service channel closed; existing watches have ended, and the next watch opens a new channel
+Diagnostics Information: 0 : [Data Model] DataModelSharedState constructed, subscribing to environment state
+Diagnostics Information: 0 : [Data Model] OnEnvironmentStateChanged 0 projects, 0 solutions, version=0
+Diagnostics Information: 0 : Data Model: Environment update contains no active projects.
+Diagnostics Information: 0 : [RoslynHost] Consumer loop started.
+Diagnostics Information: 0 : [ResxGenerator] Initializing ResX code generator service
+Diagnostics Information: 0 : [Data Model] Roslyn workspace projection complete for environment 0.
+Diagnostics Information: 0 : [DotnetHostResolver] Process PATH configured to use blessed dotnet host 'C:\Program Files\dotnet\dotnet.exe'.
+Diagnostics Information: 0 : [WorkspaceRefresh] Dotnet host path set: C:\Program Files\dotnet\dotnet.exe
+Diagnostics Information: 0 : [WorkspaceRefresh] Dotnet host environment set: DOTNET_HOST_PATH, DOTNET_INSTALL_DIR, DOTNET_MULTILEVEL_LOOKUP, DOTNET_ROOT, DOTNET_ROOT(x86), DOTNET_ROOT_ARM, DOTNET_ROOT_ARM64, DOTNET_ROOT_X64, DOTNET_ROOT_X86, Path
+Diagnostics Information: 3 : Listening started.
+Diagnostics Information: 8 : {"id":2,"method":"watch"}
+Diagnostics Information: 7 : {"id":2}
+Diagnostics Information: 11 : Received result for request "2".
+Diagnostics Information: 8 : {"id":3,"method":"watch"}
+Diagnostics Information: 7 : {"id":3}
+Diagnostics Information: 11 : Received result for request "3".
+Diagnostics Information: 8 : {"id":4,"method":"watch"}
+Diagnostics Information: 7 : {"id":4}
+Diagnostics Information: 11 : Received result for request "4".
+Diagnostics Information: 8 : {"id":5,"method":"watch"}
+Diagnostics Information: 7 : {"id":5}
+Diagnostics Information: 11 : Received result for request "5".
+Diagnostics Information: 8 : {"id":6,"method":"watch"}
+Diagnostics Information: 7 : {"id":6}
+Diagnostics Information: 11 : Received result for request "6".
+Diagnostics Information: 8 : {"id":7,"method":"watch"}
+Diagnostics Information: 0 : [EnvironmentLifetime] Superseding workspace environment: environment version changed from 0 to 1 (0 previous project(s), 3 active project(s))
+Diagnostics Information: 0 : [WorkspaceRefresh] Invalidating active workspace refreshes: environment version changed from 0 to 1 (0 previous project(s), 3 active project(s))
+Diagnostics Information: 8 : {"id":8,"method":"watch"}
+Diagnostics Information: 0 : [Data Model] OnEnvironmentStateChanged 3 projects, 1 solution, version=1
+Diagnostics Information: 0 : [WorkspaceLoader] Discovered 3 C# projects
+Diagnostics Information: 7 : {"id":7}
+Diagnostics Information: 11 : Received result for request "7".
+Diagnostics Information: 7 : {"id":8}
+Diagnostics Information: 11 : Received result for request "8".
+Diagnostics Information: 8 : {"id":9,"method":"watch"}
+Diagnostics Information: 7 : {"id":9}
+Diagnostics Information: 11 : Received result for request "9".
+Diagnostics Information: 8 : {"id":10,"method":"watch"}
+Diagnostics Information: 7 : {"id":10}
+Diagnostics Information: 11 : Received result for request "10".
+Diagnostics Information: 0 : [WorkspaceLoader] Active document: MainWindow.xaml.cs
+Diagnostics Information: 0 : [WorkspaceLoader] Prioritizing active project dependency closure: HdrTracer.csproj
+Diagnostics Information: 0 : [WorkspaceLoader] Starting: Load 3 project caches
+Diagnostics Information: 0 : [WorkspaceLoader] Active closure ready: broadcasting 2 project(s) in active closure (545ms cache load so far)
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [WorkspaceLoader] Completed: Load 3 project caches (585ms) - 3 loaded, 0 skipped by marker, 0 missing cache
+Diagnostics Information: 8 : {"id":11,"method":"watch"}
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 7 : {"id":11}
+Diagnostics Information: 11 : Received result for request "11".
+Diagnostics Information: 8 : {"id":12,"method":"watch"}
+Diagnostics Information: 7 : {"id":12}
+Diagnostics Information: 11 : Received result for request "12".
+Diagnostics Information: 8 : {"id":13,"method":"watch"}
+Diagnostics Information: 7 : {"id":13}
+Diagnostics Information: 11 : Received result for request "13".
+Diagnostics Information: 8 : {"id":14,"method":"watch"}
+Diagnostics Information: 7 : {"id":14}
+Diagnostics Information: 11 : Received result for request "14".
+Diagnostics Information: 8 : {"id":15,"method":"watch"}
+Diagnostics Information: 7 : {"id":15}
+Diagnostics Information: 11 : Received result for request "15".
+Diagnostics Information: 8 : {"id":16,"method":"watch"}
+Diagnostics Information: 7 : {"id":16}
+Diagnostics Information: 11 : Received result for request "16".
+Diagnostics Information: 0 : [WorkspaceRefresh] Scheduling background workspace reconciliation for 3 projects (unioned across pending batches, environmentVersion=1)
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 1).
+Diagnostics Information: 0 : [WorkspaceRefresh] Plan: restore=None, dtb=ProjectSet, foldRestoreIntoDtb=False, projects=3, dirtyRestoreProjects=0, reason=restore inputs are up to date
+Diagnostics Information: 0 : [WorkspaceRefresh] Starting: Background workspace reconciliation DTB for 3 projects
+Diagnostics Information: 0 : [DTB] Solution evaluation context: 'D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.sln'; working directory: 'D:\VSCWorkSpace\HdrTracer_C#'.
+Diagnostics Information: 0 : [DTB] Starting background workspace reconciliation DTB for 3 projects
+Diagnostics Information: 0 : [RoslynHost] Workspace project factory not yet available (attempt 2).
+Diagnostics Information: 0 : [DTB] Completed background workspace reconciliation DTB for 3 projects in 2768 ms - succeeded
+Diagnostics Information: 0 : [WorkspaceRefresh] Completed: Background workspace reconciliation DTB for 3 projects (2768ms) - succeeded
+Diagnostics Information: 0 : [RoslynHost] Creating 3 workspace project(s), active project: HdrTracer.csproj (refs-first ordering with 4 groups)
+Diagnostics Information: 0 : [RoslynHost] Active-projection state: activeProject='HdrTracer.csproj', trackerActive=True, envVersion=1, addedProjects=3.
+Diagnostics Information: 0 : [ProjectData] Reconciliation summary
+  Result: Completed
+  Attempts: 1; last exit code: 0
+  Availability: 3/3 available; 0 unavailable; 0 unsupported
+  Refresh health: healthy
+  Unavailable outcomes: restore blocked=0; build failed=0; no output=0; evidence lost=0; recovery deferred=0
+  Binlogs: none
+  Representative diagnostics: none
+  Existing project data remains available; inspect the diagnostics above before the next explicit refresh.
+Diagnostics Information: 0 : [WorkspaceRefresh] Background workspace reconciliation completed for environment version 1
+Diagnostics Information: 0 : [NuGetVulnerabilityService] CheckForVulnerabilities: d:\VSCWorkSpace\HdrTracer_C#
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list started (pid=5560)
+Diagnostics Information: 0 : [RoslynHost] TTI finalize: result='ready', emitted operationprogressready (activeProject='HdrTracer.csproj', slicesReady=1/1, durationMs=574, projectsLoaded=3, envVersion=1).
+Diagnostics Information: 0 : [Data Model] Roslyn workspace projection complete for environment 1.
+Diagnostics Information: 0 : [NuGetVulnerabilityService] CheckForVulnerabilities: d:\VSCWorkSpace\HdrTracer_C#
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list started (pid=6204)
+Diagnostics Information: 0 : [NuGetVulnerabilityService] dotnet package list succeeded

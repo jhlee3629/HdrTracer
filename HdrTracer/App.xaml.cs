@@ -56,7 +56,12 @@ public partial class App : Application
 
         var window = new MainWindow();
         MainWindow = window;
-        window.Show();
+        if (e.Args.Any(a => string.Equals(a, AutoStartManager.Arg, StringComparison.OrdinalIgnoreCase)))
+            window.StartInBackground();
+        else
+            window.Show();
+
+        _ = Task.Run(AutoStartManager.EnsureArgument);
     }
 
     private static bool TrySignalRunningInstance()

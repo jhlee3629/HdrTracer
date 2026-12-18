@@ -36,9 +36,12 @@ public static class FileInfoFetcher
 
     public readonly record struct FileInfoResult(long Size, DateTime ModifiedUtc, bool Found);
 
+    private static string LongPath(string path)
+        => path.Length >= 248 && !path.StartsWith(@"\\") ? @"\\?\" + path : path;
+
     public static FileInfoResult Get(string path)
     {
-        if (!GetFileAttributesEx(path, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, out var data))
+        if (!GetFileAttributesEx(LongPath(path), GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, out var data))
             return new FileInfoResult(0, DateTime.MinValue, false);
 
         long size = ((long)data.nFileSizeHigh << 32) | data.nFileSizeLow;
@@ -55,7 +58,7 @@ public static class FileInfoFetcher
 
     public static bool IsHiddenSystem(string path)
     {
-        if (!GetFileAttributesEx(path, GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, out var data))
+        if (!GetFileAttributesEx(LongPath(path), GET_FILEEX_INFO_LEVELS.GetFileExInfoStandard, out var data))
             return false;
         return (data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0
             && (data.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0;

@@ -1,0 +1,69 @@
+2026-12-12 12:19:29.761 [info] Locating .NET runtime version 10.0.5
+2026-12-12 12:19:29.908 [info] Dotnet path: C:\Program Files\dotnet\dotnet.exe
+2026-12-12 12:19:29.909 [info] Activating C# + C# Dev Kit...
+2026-12-12 12:19:31.226 [info] info: Program[0]
+2026-12-12 12:19:31.227 [info]       Server information:
+2026-12-12 12:19:31.235 [info] info: Program[0]
+2026-12-12 12:19:31.235 [info]         Assembly informational version: 5.14.0-1.26561.8+ce55309b0350c82e1b16db4d0468e151d2c7cf0e
+2026-12-12 12:19:31.235 [info] info: Program[0]
+2026-12-12 12:19:31.235 [info]         Executable path: d:\Program Files\C#_Dev_Kit\ms-dotnettools.csharp-11.10.7-win32-x64\.roslyn\Microsoft.CodeAnalysis.LanguageServer.exe
+2026-12-12 12:19:31.235 [info] info: Program[0]
+2026-12-12 12:19:31.235 [info]         Process ID: 2224
+2026-12-12 12:19:34.657 [info] info: Program[0]
+2026-12-12 12:19:34.657 [info]       Monitoring client process 3196 for exit
+2026-12-12 12:19:34.657 [info] info: Program[0]
+2026-12-12 12:19:34.657 [info]       Language server initialized
+2026-12-12 12:19:44.095 [info] [initialized] [Microsoft.CodeAnalysis.LanguageServer.FileBasedPrograms.FileBasedProgramsEntryPointDiscovery] Finished discovery in 'd:\VSCWorkSpace\HdrTracer_C#' in 123 milliseconds
+2026-12-12 12:19:44.786 [info] [Razor.LanguageClient.Cohost.RazorCohostDynamicRegistrationService] Requesting 27 Razor cohost registrations.
+2026-12-12 12:19:44.801 [info] [initialized] [Razor]  Razor extension startup finished.
+2026-12-12 12:19:46.515 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer\HdrTracer.csproj loaded by C# Dev Kit
+2026-12-12 12:19:46.603 [info] [textDocument/_vs_getProjectContexts] [Microsoft.CodeAnalysis.MSBuild.BuildHostProcessManager] .NET BuildHost started from d:\Program Files\C#_Dev_Kit\ms-dotnettools.csharp-11.10.7-win32-x64\.roslyn\Microsoft.CodeAnalysis.LanguageServer.exe reloading to start from C:\Program Files\dotnet\dotnet.exe to match necessary SDK location.
+2026-12-12 12:19:47.873 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.Core\HdrTracer.Core.csproj loaded by C# Dev Kit
+2026-12-12 12:19:47.920 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.MftProbe\HdrTracer.MftProbe.csproj loaded by C# Dev Kit
+2026-12-12 12:19:48.392 [info] [textDocument/_vs_getProjectContexts] [FileBasedProgramsProjectSystem] 00:00:02.6938705 만에 1개 프로젝트의 다시 로드를 완료함
+2026-12-12 12:24:34.956 [info] Locating .NET runtime version 10.0.5
+2026-12-12 12:24:35.058 [info] Dotnet path: C:\Program Files\dotnet\dotnet.exe
+2026-12-12 12:24:35.058 [info] Activating C# + C# Dev Kit...
+2026-12-12 12:24:35.239 [info] info: Program[0]
+2026-12-12 12:24:35.239 [info]       Server information:
+2026-12-12 12:24:35.239 [info] info: Program[0]
+2026-12-12 12:24:35.239 [info]         Assembly informational version: 5.14.0-1.26561.8+ce55309b0350c82e1b16db4d0468e151d2c7cf0e
+2026-12-12 12:24:35.239 [info] info: Program[0]
+2026-12-12 12:24:35.239 [info]         Executable path: d:\Program Files\C#_Dev_Kit\ms-dotnettools.csharp-11.10.7-win32-x64\.roslyn\Microsoft.CodeAnalysis.LanguageServer.exe
+2026-12-12 12:24:35.239 [info] info: Program[0]
+2026-12-12 12:24:35.239 [info]         Process ID: 2704
+2026-12-12 12:24:35.528 [info] info: Program[0]
+2026-12-12 12:24:35.528 [info]       Monitoring client process 12044 for exit
+2026-12-12 12:24:35.528 [info] info: Program[0]
+2026-12-12 12:24:35.528 [info]       Language server initialized
+2026-12-12 12:24:41.012 [info] [initialized] [Microsoft.CodeAnalysis.LanguageServer.FileBasedPrograms.FileBasedProgramsEntryPointDiscovery] Finished discovery in 'd:\VSCWorkSpace\HdrTracer_C#' in 29 milliseconds
+2026-12-12 12:24:41.050 [info] [Razor.LanguageClient.Cohost.RazorCohostDynamicRegistrationService] Requesting 27 Razor cohost registrations.
+2026-12-12 12:24:41.066 [info] [initialized] [Razor]  Razor extension startup finished.
+2026-12-12 12:24:41.716 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer\HdrTracer.csproj loaded by C# Dev Kit
+2026-12-12 12:24:41.881 [info] [textDocument/_vs_getProjectContexts] [Microsoft.CodeAnalysis.MSBuild.BuildHostProcessManager] .NET BuildHost started from d:\Program Files\C#_Dev_Kit\ms-dotnettools.csharp-11.10.7-win32-x64\.roslyn\Microsoft.CodeAnalysis.LanguageServer.exe reloading to start from C:\Program Files\dotnet\dotnet.exe to match necessary SDK location.
+2026-12-12 12:24:42.241 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.Core\HdrTracer.Core.csproj loaded by C# Dev Kit
+2026-12-12 12:24:42.336 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.MftProbe\HdrTracer.MftProbe.csproj loaded by C# Dev Kit
+2026-12-12 12:24:43.081 [info] [textDocument/_vs_getProjectContexts] [FileBasedProgramsProjectSystem] 00:00:01.6478106 만에 1개 프로젝트의 다시 로드를 완료함
+2026-12-12 12:26:18.602 [info] Locating .NET runtime version 10.0.5
+2026-12-12 12:26:18.703 [info] Dotnet path: C:\Program Files\dotnet\dotnet.exe
+2026-12-12 12:26:18.704 [info] Activating C# + C# Dev Kit...
+2026-12-12 12:26:18.884 [info] info: Program[0]
+2026-12-12 12:26:18.884 [info]       Server information:
+2026-12-12 12:26:18.884 [info] info: Program[0]
+2026-12-12 12:26:18.884 [info]         Assembly informational version: 5.14.0-1.26561.8+ce55309b0350c82e1b16db4d0468e151d2c7cf0e
+2026-12-12 12:26:18.884 [info] info: Program[0]
+2026-12-12 12:26:18.884 [info]         Executable path: d:\Program Files\C#_Dev_Kit\ms-dotnettools.csharp-11.10.7-win32-x64\.roslyn\Microsoft.CodeAnalysis.LanguageServer.exe
+2026-12-12 12:26:18.884 [info] info: Program[0]
+2026-12-12 12:26:18.884 [info]         Process ID: 8620
+2026-12-12 12:26:19.169 [info] info: Program[0]
+2026-12-12 12:26:19.169 [info]       Monitoring client process 548 for exit
+2026-12-12 12:26:19.169 [info] info: Program[0]
+2026-12-12 12:26:19.169 [info]       Language server initialized
+2026-12-12 12:26:24.533 [info] [initialized] [Microsoft.CodeAnalysis.LanguageServer.FileBasedPrograms.FileBasedProgramsEntryPointDiscovery] Finished discovery in 'd:\VSCWorkSpace\HdrTracer_C#' in 30 milliseconds
+2026-12-12 12:26:24.568 [info] [Razor.LanguageClient.Cohost.RazorCohostDynamicRegistrationService] Requesting 27 Razor cohost registrations.
+2026-12-12 12:26:24.587 [info] [initialized] [Razor]  Razor extension startup finished.
+2026-12-12 12:26:25.462 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer\HdrTracer.csproj loaded by C# Dev Kit
+2026-12-12 12:26:25.462 [info] [textDocument/_vs_getProjectContexts] [Microsoft.CodeAnalysis.MSBuild.BuildHostProcessManager] .NET BuildHost started from d:\Program Files\C#_Dev_Kit\ms-dotnettools.csharp-11.10.7-win32-x64\.roslyn\Microsoft.CodeAnalysis.LanguageServer.exe reloading to start from C:\Program Files\dotnet\dotnet.exe to match necessary SDK location.
+2026-12-12 12:26:25.841 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.Core\HdrTracer.Core.csproj loaded by C# Dev Kit
+2026-12-12 12:26:25.883 [info] [WorkspaceProjectFactoryService] Project D:\VSCWorkSpace\HdrTracer_C#\HdrTracer.MftProbe\HdrTracer.MftProbe.csproj loaded by C# Dev Kit
+2026-12-12 12:26:26.700 [info] [textDocument/_vs_getProjectContexts] [FileBasedProgramsProjectSystem] 00:00:01.7436363 만에 1개 프로젝트의 다시 로드를 완료함

@@ -161,6 +161,8 @@ public static class RawMftReader
     {
         public uint  AttrType;       
         public ulong BaseRecordRef;  
+        public byte  NameLength;
+        public ulong StartingVcn;
     }
 
     public static MftFileInfo ParseMftRecord(byte[] record)
@@ -464,12 +466,22 @@ public static class RawMftReader
         var index = new FileIndex();
         index.DriveLetter = driveLetter;
         var deferred = new List<long>();
+        var extByBase = new Dictionary<ulong, List<int>>();
 
         for (long mftIdx = 0; mftIdx < totalRecords; mftIdx++)
         {
             int recPos = (int)(mftIdx * recordSize);
 
             if (!IsValidFileRecord(allMftData, recPos)) continue;
+
+            ulong baseRef = BitConverter.ToUInt64(allMftData, recPos + 0x20);
+            if (baseRef != 0)
+            {
+                if (!extByBase.TryGetValue(baseRef, out var extList))
+                    extByBase[baseRef] = extList = new List<int>(2);
+                extList.Add(recPos);
+                continue;
+            }
 
             if (HasAttributeList(allMftData, recPos))
             {
@@ -483,7 +495,7 @@ public static class RawMftReader
         foreach (long mftIdx in deferred)
         {
             int recPos = (int)(mftIdx * recordSize);
-            AddAllFileNamesDeferred(allMftData, recPos, recordSize, totalRecords, index, (ulong)mftIdx);
+            AddAllFileNamesDeferred(allMftData, recPos, recordSize, extByBase, index, (ulong)mftIdx);
         }
 
         index.LinkParents();
@@ -492,8 +504,6 @@ public static class RawMftReader
 
     public static (FileIndex Index, ulong JournalId, long StartUsn) BuildIndexWithJournalInfo(string driveLetter)
     {
-        var index = BuildIndexFromRawMft(driveLetter);
-
         ulong journalId = 0;
         long startUsn = 0;
 
@@ -539,6 +549,7 @@ public static class RawMftReader
             }
         }
 
+        var index = BuildIndexFromRawMft(driveLetter);
         return (index, journalId, startUsn);
     }
 
@@ -604,7 +615,7 @@ public static class RawMftReader
         }
     }
 
-    private static void AddAllFileNamesDeferred(byte[] data, int recPos, int recordSize, long totalRecords, FileIndex index, ulong mftRef)
+    private static void AddAllFileNamesDeferred(byte[] data, int recPos, int recordSize, Dictionary<ulong, List<int>> extByBase, FileIndex index, ulong mftRef)
     {
         var baseInfo = ParseMftRecordAt(data, recPos);
         if (!baseInfo.IsValid) return;
@@ -614,35 +625,24 @@ public static class RawMftReader
         var names = new List<(ulong parent, string name, byte ns)>();
         CollectFileNames(data, recPos, recordSize, names);
 
-        ushort firstAttrOffset = BitConverter.ToUInt16(data, recPos + 0x14);
-        int pos = recPos + firstAttrOffset;
-        int end = recPos + recordSize;
-        while (pos < end - 8)
+        bool sizeFound = false;
+        if (!baseInfo.IsDirectory && TryFindUnnamedDataSize(data, recPos, recordSize, out long baseSize))
         {
-            uint attrType = BitConverter.ToUInt32(data, pos);
-            if (attrType == 0xFFFFFFFF) break;
-            uint attrLength = BitConverter.ToUInt32(data, pos + 4);
-            if (attrLength == 0) break;
+            baseInfo.Size = baseSize;
+            sizeFound = true;
+        }
 
-            if (attrType == 0x20 && data[pos + 8] == 0)  
+        if (extByBase.TryGetValue(selfRef, out var extList))
+        {
+            foreach (int extPos in extList)
             {
-                var entries = ParseAttributeListInline(data, pos);
-                var seenExtRecords = new HashSet<ulong>();
-                foreach (var entry in entries)
+                CollectFileNames(data, extPos, recordSize, names);
+                if (!sizeFound && !baseInfo.IsDirectory && TryFindUnnamedDataSize(data, extPos, recordSize, out long extSize))
                 {
-                    if (entry.AttrType != (uint)AttrType.FileName) continue;
-                    if (entry.BaseRecordRef >= (ulong)totalRecords) continue;
-                    if (entry.BaseRecordRef == mftRef) continue; 
-                    if (!seenExtRecords.Add(entry.BaseRecordRef)) continue;
-
-                    int extRecPos = (int)(entry.BaseRecordRef * (ulong)recordSize);
-                    if (extRecPos + recordSize > data.Length) continue;
-
-                    CollectFileNames(data, extRecPos, recordSize, names);
+                    baseInfo.Size = extSize;
+                    sizeFound = true;
                 }
-                break;
             }
-            pos += (int)attrLength;
         }
 
         if (names.Count == 0) return;
@@ -874,11 +874,43 @@ public static class RawMftReader
             entries.Add(new AttrListEntry
             {
                 AttrType = type,
-                BaseRecordRef = baseRef & 0x0000FFFFFFFFFFFFUL
+                BaseRecordRef = baseRef & 0x0000FFFFFFFFFFFFUL,
+                NameLength = data[dataPos + 0x06],
+                StartingVcn = BitConverter.ToUInt64(data, dataPos + 0x08)
             });
             dataPos += entryLength;
         }
         return entries;
+    }
+
+    private static bool TryFindUnnamedDataSize(byte[] data, int recPos, int recordSize, out long size)
+    {
+        size = 0;
+        ushort firstAttrOffset = BitConverter.ToUInt16(data, recPos + 0x14);
+        int pos = recPos + firstAttrOffset;
+        int end = recPos + recordSize;
+        while (pos < end - 8)
+        {
+            uint attrType = BitConverter.ToUInt32(data, pos);
+            if (attrType == 0xFFFFFFFF) break;
+            uint attrLength = BitConverter.ToUInt32(data, pos + 4);
+            if (attrLength == 0 || pos + attrLength > end) break;
+            if (attrType == (uint)AttrType.Data && data[pos + 9] == 0)
+            {
+                if (data[pos + 8] == 0)
+                {
+                    size = BitConverter.ToUInt32(data, pos + 0x10);
+                    return true;
+                }
+                if (BitConverter.ToInt64(data, pos + 0x10) == 0)
+                {
+                    size = BitConverter.ToInt64(data, pos + 0x30);
+                    return true;
+                }
+            }
+            pos += (int)attrLength;
+        }
+        return false;
     }
 
     private static void ParseFileNameFromRecord(byte[] data, int recPos, ref MftFileInfo info, ref byte bestNameSpace)

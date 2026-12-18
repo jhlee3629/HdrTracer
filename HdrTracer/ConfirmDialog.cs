@@ -28,6 +28,11 @@ internal static class DialogTheme
 
     private static System.Windows.Style? _focusVisual;
 
+    private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(System.IntPtr hwnd, int attr, ref int value, int size);
+
     internal static void FocusWhenReady(System.Windows.Window win, System.Windows.UIElement target)
     {
         win.Loaded += (_, _) =>
@@ -173,6 +178,13 @@ internal static class DialogTheme
             Background = WindowBg,
             MinWidth = 380,
             MaxWidth = 560
+        };
+
+        win.SourceInitialized += (_, _) =>
+        {
+            int disable = 1;
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(win).Handle;
+            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref disable, sizeof(int));
         };
 
         System.Windows.Shell.WindowChrome.SetWindowChrome(win, new System.Windows.Shell.WindowChrome

@@ -105,19 +105,19 @@ public sealed class TrayIconHelper : IDisposable
             _window.WindowState = WindowState.Normal;
 
         _window.Activate();
-        ForceForeground();
+        ForceForeground(_window);
         _window.Topmost = true;
         _window.Topmost = false;
         _window.Focus();
     }
 
-    public void ForceForegroundPublic() => ForceForeground();
+    public void ForceForegroundPublic() => ForceForeground(_window);
 
-    private void ForceForeground()
+    public static void ForceForeground(Window window)
     {
         try
         {
-            IntPtr hWnd = new WindowInteropHelper(_window).Handle;
+            IntPtr hWnd = new WindowInteropHelper(window).Handle;
             if (hWnd == IntPtr.Zero) return;
 
             IntPtr fore = Native.GetForegroundWindow();
