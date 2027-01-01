@@ -57,7 +57,7 @@ public static class HelperServer
     private static void Serve(NamedPipeServerStream pipe)
     {
         using (pipe)
-        using (var buffered = new BufferedStream(pipe, 1 << 16))
+        using (var buffered = new BufferedStream(new ChunkedWriteStream(pipe), 1 << 16))
         using (var br = new BinaryReader(pipe, Encoding.UTF8, true))
         using (var bw = new BinaryWriter(buffered, Encoding.UTF8, true))
         {
@@ -215,5 +215,31 @@ public static class HelperServer
         bw.Write(ok);
         bw.Write(size);
         bw.Write(ticks);
+    }
+
+    private sealed class ChunkedWriteStream(Stream inner) : Stream
+    {
+        private const int ChunkBytes = 1 << 16;
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            while (buffer.Length > 0)
+            {
+                int n = Math.Min(buffer.Length, ChunkBytes);
+                inner.Write(buffer[..n]);
+                buffer = buffer[n..];
+            }
+        }
     }
 }

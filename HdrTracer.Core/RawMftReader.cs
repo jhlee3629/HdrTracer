@@ -63,7 +63,7 @@ public static class RawMftReader
         return bs;
     }
 
-    public static bool ReadAtOffset(SafeFileHandle handle, long offset, byte[] buffer, int count)
+    public static bool ReadAtOffset(SafeFileHandle handle, long offset, byte[] buffer, int count, int start = 0)
     {
         if (!Native.SetFilePointerEx(handle, offset, out _, 0))
             return false;
@@ -71,7 +71,7 @@ public static class RawMftReader
         uint bytesRead;
         unsafe
         {
-            fixed (byte* ptr = buffer)
+            fixed (byte* ptr = &buffer[start])
             {
                 if (!Native.ReadFile(handle, (IntPtr)ptr, (uint)count, out bytesRead, IntPtr.Zero))
                     return false;
@@ -430,14 +430,8 @@ public static class RawMftReader
 
         int recordSize = bs.BytesPerMftRecord;
 
-        long totalMftBytes = 0;
-        foreach (var run in runs) totalMftBytes += run.ClusterCount * bs.BytesPerCluster;
-        byte[] allMftData = new byte[totalMftBytes];
-        long writePos = 0;
-
         const int ChunkBytes = 4 * 1024 * 1024;
-        byte[] chunkBuffer = new byte[ChunkBytes];
-
+        var chunks = new List<(long Offset, int Bytes)>();
         foreach (var run in runs)
         {
             long byteOffset = run.StartCluster * bs.BytesPerCluster;
@@ -446,60 +440,106 @@ public static class RawMftReader
             while (bytesRemaining > 0)
             {
                 int readSize = (int)Math.Min(bytesRemaining, ChunkBytes);
-                if (!ReadAtOffset(handle, byteOffset, chunkBuffer, readSize))
-                    break;
-
-                Buffer.BlockCopy(chunkBuffer, 0, allMftData, (int)writePos, readSize);
-                writePos += readSize;
+                chunks.Add((byteOffset, readSize));
                 byteOffset += readSize;
                 bytesRemaining -= readSize;
             }
         }
 
-        long totalRecords = totalMftBytes / recordSize;
-
-        Parallel.For(0, (int)totalRecords, i =>
-        {
-            ApplyUpdateSequenceFixupInPlace(allMftData, i * recordSize, recordSize);
-        });
-
         var index = new FileIndex();
         index.DriveLetter = driveLetter;
-        var deferred = new List<long>();
-        var extByBase = new Dictionary<ulong, List<int>>();
+        var deferred = new List<(long MftIdx, byte[] Record)>();
+        var extByBase = new Dictionary<ulong, List<byte[]>>();
 
-        for (long mftIdx = 0; mftIdx < totalRecords; mftIdx++)
+        byte[] current = new byte[recordSize + ChunkBytes + RecordPadding];
+        byte[] next = new byte[current.Length];
+        int carry = 0;
+        long position = 0;
+
+        Task<bool>? pending = ReadChunkAsync(handle, chunks, 0, current, recordSize);
+        for (int c = 0; c < chunks.Count; c++)
         {
-            int recPos = (int)(mftIdx * recordSize);
+            bool ok = pending!.GetAwaiter().GetResult();
+            pending = ReadChunkAsync(handle, chunks, c + 1, next, recordSize);
 
-            if (!IsValidFileRecord(allMftData, recPos)) continue;
-
-            ulong baseRef = BitConverter.ToUInt64(allMftData, recPos + 0x20);
-            if (baseRef != 0)
+            int bytes = chunks[c].Bytes;
+            if (!ok)
             {
-                if (!extByBase.TryGetValue(baseRef, out var extList))
-                    extByBase[baseRef] = extList = new List<int>(2);
-                extList.Add(recPos);
+                carry = 0;
+                position += bytes;
                 continue;
             }
 
-            if (HasAttributeList(allMftData, recPos))
+            long firstByte = position - carry;
+            int skip = (int)((recordSize - firstByte % recordSize) % recordSize);
+            long mftIdx = (firstByte + skip) / recordSize;
+            int recPos = recordSize - carry + skip;
+            int end = recordSize + bytes;
+
+            for (; recPos + recordSize <= end; recPos += recordSize, mftIdx++)
             {
-                deferred.Add(mftIdx);
-                continue;
+                ApplyUpdateSequenceFixupInPlace(current, recPos, recordSize);
+                if (!IsValidFileRecord(current, recPos)) continue;
+
+                ulong baseRef = BitConverter.ToUInt64(current, recPos + 0x20);
+                if (baseRef != 0)
+                {
+                    if (!HasNameOrUnnamedData(current, recPos, recordSize)) continue;
+                    if (!extByBase.TryGetValue(baseRef, out var extList))
+                        extByBase[baseRef] = extList = new List<byte[]>(1);
+                    extList.Add(CopyRecord(current, recPos, recordSize));
+                    continue;
+                }
+
+                if (HasAttributeList(current, recPos))
+                {
+                    deferred.Add((mftIdx, CopyRecord(current, recPos, recordSize)));
+                    continue;
+                }
+
+                AddAllFileNames(current, recPos, recordSize, index, (ulong)mftIdx);
             }
 
-            AddAllFileNames(allMftData, recPos, recordSize, index, (ulong)mftIdx);
+            carry = Math.Max(0, end - recPos);
+            if (carry > 0) Buffer.BlockCopy(current, recPos, next, recordSize - carry, carry);
+            position += bytes;
+            (current, next) = (next, current);
         }
 
-        foreach (long mftIdx in deferred)
-        {
-            int recPos = (int)(mftIdx * recordSize);
-            AddAllFileNamesDeferred(allMftData, recPos, recordSize, extByBase, index, (ulong)mftIdx);
-        }
+        foreach (var (mftIdx, record) in deferred)
+            AddAllFileNamesDeferred(record, 0, recordSize, extByBase, index, (ulong)mftIdx);
 
         index.LinkParents();
         return index;
+    }
+
+    private const int RecordPadding = 64;
+
+    private static Task<bool>? ReadChunkAsync(SafeFileHandle handle, List<(long Offset, int Bytes)> chunks, int i, byte[] buffer, int start)
+        => i < chunks.Count ? Task.Run(() => ReadAtOffset(handle, chunks[i].Offset, buffer, chunks[i].Bytes, start)) : null;
+
+    private static byte[] CopyRecord(byte[] data, int recPos, int recordSize)
+    {
+        var record = new byte[recordSize + RecordPadding];
+        Buffer.BlockCopy(data, recPos, record, 0, recordSize);
+        return record;
+    }
+
+    private static bool HasNameOrUnnamedData(byte[] data, int recPos, int recordSize)
+    {
+        int pos = recPos + BitConverter.ToUInt16(data, recPos + 0x14);
+        int end = recPos + recordSize;
+        while (pos < end - 8)
+        {
+            uint attrType = BitConverter.ToUInt32(data, pos);
+            if (attrType == 0xFFFFFFFF) break;
+            uint attrLength = BitConverter.ToUInt32(data, pos + 4);
+            if (attrLength == 0 || attrLength > (uint)(end - pos)) break;
+            if (attrType == (uint)AttrType.FileName) return true;
+            if (attrType == (uint)AttrType.Data && data[pos + 9] == 0) return true;
+            pos += (int)attrLength;
+        }
+        return false;
     }
 
     public static (FileIndex Index, ulong JournalId, long StartUsn) BuildIndexWithJournalInfo(string driveLetter)
@@ -570,7 +610,7 @@ public static class RawMftReader
             uint attrType = BitConverter.ToUInt32(data, pos);
             if (attrType == 0xFFFFFFFF) break;
             uint attrLength = BitConverter.ToUInt32(data, pos + 4);
-            if (attrLength == 0) break;
+            if (attrLength == 0 || attrLength > (uint)(end - pos)) break;
 
             if (attrType == 0x30)
             {
@@ -615,7 +655,7 @@ public static class RawMftReader
         }
     }
 
-    private static void AddAllFileNamesDeferred(byte[] data, int recPos, int recordSize, Dictionary<ulong, List<int>> extByBase, FileIndex index, ulong mftRef)
+    private static void AddAllFileNamesDeferred(byte[] data, int recPos, int recordSize, Dictionary<ulong, List<byte[]>> extByBase, FileIndex index, ulong mftRef)
     {
         var baseInfo = ParseMftRecordAt(data, recPos);
         if (!baseInfo.IsValid) return;
@@ -634,10 +674,10 @@ public static class RawMftReader
 
         if (extByBase.TryGetValue(selfRef, out var extList))
         {
-            foreach (int extPos in extList)
+            foreach (byte[] ext in extList)
             {
-                CollectFileNames(data, extPos, recordSize, names);
-                if (!sizeFound && !baseInfo.IsDirectory && TryFindUnnamedDataSize(data, extPos, recordSize, out long extSize))
+                CollectFileNames(ext, 0, recordSize, names);
+                if (!sizeFound && !baseInfo.IsDirectory && TryFindUnnamedDataSize(ext, 0, recordSize, out long extSize))
                 {
                     baseInfo.Size = extSize;
                     sizeFound = true;
@@ -683,7 +723,7 @@ public static class RawMftReader
             uint attrType = BitConverter.ToUInt32(data, pos);
             if (attrType == 0xFFFFFFFF) break;
             uint attrLength = BitConverter.ToUInt32(data, pos + 4);
-            if (attrLength == 0) break;
+            if (attrLength == 0 || attrLength > (uint)(end - pos)) break;
 
             if (attrType == 0x30)
             {
@@ -734,7 +774,7 @@ public static class RawMftReader
             if (type == 0x20) return true;
 
             uint len = BitConverter.ToUInt32(data, p + 4);
-            if (len == 0) break;
+            if (len == 0 || len > (uint)(end - p)) break;
             p += (int)len;
         }
         return false;

@@ -498,8 +498,8 @@
                             <ColumnDefinition Width="{Binding Cols.Drive, RelativeSource={RelativeSource AncestorType=Window}}"/>
                             <ColumnDefinition Width="{Binding Cols.Name, RelativeSource={RelativeSource AncestorType=Window}}"/>
                             <ColumnDefinition Width="{Binding Cols.Path, RelativeSource={RelativeSource AncestorType=Window}}"/>
-                            <ColumnDefinition Width="{Binding Cols.Size, RelativeSource={RelativeSource AncestorType=Window}}"/>    <!-- 크기 -->
-                            <ColumnDefinition Width="{Binding Cols.Date, RelativeSource={RelativeSource AncestorType=Window}}"/>   <!-- 수정 날짜 -->
+                            <ColumnDefinition MinWidth="75" Width="{Binding Cols.Size, RelativeSource={RelativeSource AncestorType=Window}}"/>    <!-- 크기 -->
+                            <ColumnDefinition MinWidth="102" Width="{Binding Cols.Date, RelativeSource={RelativeSource AncestorType=Window}}"/>   <!-- 수정 날짜 -->
                             <ColumnDefinition Width="11"/>
                         </Grid.ColumnDefinitions>
 
@@ -698,8 +698,8 @@
                                         <ColumnDefinition Width="{Binding Cols.Drive, ElementName=RootWindow}"/>
                                         <ColumnDefinition Width="{Binding Cols.Name, ElementName=RootWindow}"/>
                                         <ColumnDefinition Width="{Binding Cols.Path, ElementName=RootWindow}"/>
-                                        <ColumnDefinition Width="{Binding Cols.Size, ElementName=RootWindow}"/>
-                                        <ColumnDefinition Width="{Binding Cols.Date, ElementName=RootWindow}"/>
+                                        <ColumnDefinition MinWidth="75" Width="{Binding Cols.Size, ElementName=RootWindow}"/>
+                                        <ColumnDefinition MinWidth="102" Width="{Binding Cols.Date, ElementName=RootWindow}"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="{Binding Drive}"
                                             VerticalAlignment="Center" Margin="8,0,0,0"

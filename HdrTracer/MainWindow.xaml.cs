@@ -1420,8 +1420,8 @@ public partial class MainWindow : Window
         "ColDrive" => 40,
         "ColName"  => 80,
         "ColPath"  => PathMinWidth,
-        "ColSize"  => 60,
-        "ColDate"  => 80,
+        "ColSize"  => 75,
+        "ColDate"  => 102,
         _          => 30,
     };
     private const double PathMinWidth = 60;
@@ -1483,8 +1483,8 @@ public partial class MainWindow : Window
             _settings.ColWidthDrive >= MinWidthOf("ColDrive") &&
             _settings.ColWidthName  >= MinWidthOf("ColName")  &&
             _settings.ColWidthPath  >= MinWidthOf("ColPath")  &&
-            _settings.ColWidthSize  >= MinWidthOf("ColSize")  &&
-            _settings.ColWidthDate  >= MinWidthOf("ColDate");
+            _settings.ColWidthSize  >= 60  &&
+            _settings.ColWidthDate  >= 80;
 
         if (!allValid) return;   
 

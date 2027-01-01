@@ -41,6 +41,12 @@ public static class EntryPoint
             else return RelaunchElevated(args);
         }
 
+        return RunApp();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int RunApp()
+    {
         var app = new App();
         app.InitializeComponent();
         return app.Run();
