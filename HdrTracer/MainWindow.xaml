@@ -704,11 +704,10 @@
                                     <TextBlock Grid.Column="0" Text="{Binding Drive}"
                                             VerticalAlignment="Center" Margin="8,0,0,0"
                                             Foreground="#7CB7FF" FontWeight="SemiBold"/>
-                                    <StackPanel Grid.Column="1"
-                                                Orientation="Horizontal"
+                                    <DockPanel Grid.Column="1"
                                                 Margin="8,0,0,0"
                                                 VerticalAlignment="Center">
-                                        <Image Source="{Binding Icon}"
+                                        <Image DockPanel.Dock="Left" Source="{Binding Icon}"
                                             Width="16" Height="16"
                                             Margin="0,0,6,0"
                                             VerticalAlignment="Center"
@@ -720,7 +719,7 @@
                                                 ToolTip="{Binding Name}"
                                                 ToolTipService.ShowDuration="20000"
                                                 ToolTipService.InitialShowDelay="600"/>
-                                    </StackPanel>
+                                    </DockPanel>
                                     <TextBlock Grid.Column="2" Text="{Binding Path}"
                                             VerticalAlignment="Center" Margin="8,0,0,0"
                                             Foreground="#AAAAAA"

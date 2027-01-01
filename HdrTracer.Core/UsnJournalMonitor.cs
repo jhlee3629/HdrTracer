@@ -41,10 +41,37 @@ public sealed class UsnJournalMonitor : IDisposable
     private bool _supported = true;
     public bool IsSupported => _supported;
 
+    private HelperClient? _client;
+    public static volatile int HelperPollMs = 500;
+
     public UsnJournalMonitor(FileIndex index, string driveLetter, long resumeUsn = 0, ulong resumeJournalId = 0)
     {
         _index = index;
         _driveLetter = driveLetter;
+
+        if (HelperLink.Active)
+        {
+            _handle = new SafeFileHandle(IntPtr.Zero, false);
+            _client = HelperLink.Connect();
+            HelperJournalInfo info;
+            try
+            {
+                info = _client.QueryJournal(driveLetter);
+            }
+            catch
+            {
+                _journalId = 0;
+                _nextUsn = 0;
+                _supported = false;
+                return;
+            }
+            _journalId = info.JournalId;
+            _nextUsn = resumeUsn > 0 && resumeJournalId == info.JournalId
+                       && resumeUsn >= info.LowestValidUsn && resumeUsn <= info.NextUsn
+                ? resumeUsn
+                : info.NextUsn;
+            return;
+        }
 
         _handle = Native.CreateFile(
             $@"\\.\{driveLetter}",
@@ -88,8 +115,83 @@ public sealed class UsnJournalMonitor : IDisposable
         _thread.Start();
     }
 
+    private unsafe void RunHelperLoop()
+    {
+        const int BufferSize = 64 * 1024;
+        var buffer = new byte[BufferSize];
+        var token = _cts.Token;
+
+        fixed (byte* outPtr = buffer)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                int status;
+                int bytesReturned;
+                try
+                {
+                    status = _client!.ReadJournal(_driveLetter, _journalId, _nextUsn, 0xFFFFFFFF, true, buffer, out bytesReturned);
+                }
+                catch
+                {
+                    if (token.WaitHandle.WaitOne(2000)) break;
+                    try
+                    {
+                        var fresh = HelperLink.Connect();
+                        var old = _client;
+                        _client = fresh;
+                        old?.Dispose();
+                    }
+                    catch { }
+                    continue;
+                }
+
+                if (status != 0 || bytesReturned < 8)
+                {
+                    if (token.WaitHandle.WaitOne(500)) break;
+                    continue;
+                }
+
+                long newNextUsn = *(long*)outPtr;
+                bool moved = newNextUsn != _nextUsn;
+
+                byte* p = outPtr + 8;
+                byte* end = outPtr + bytesReturned;
+
+                bool anyChange = false;
+                while (p < end)
+                {
+                    var rec = (Native.USN_RECORD_V2*)p;
+                    if (rec->RecordLength == 0) break;
+
+                    if (ProcessRecord(rec, p)) anyChange = true;
+                    p += rec->RecordLength;
+                }
+
+                _nextUsn = newNextUsn;
+
+                if (anyChange) IndexChanged?.Invoke();
+                if (_metaTouched)
+                {
+                    _metaTouched = false;
+                    MetadataChanged?.Invoke();
+                }
+
+                if (!moved || bytesReturned < BufferSize / 2)
+                {
+                    if (token.WaitHandle.WaitOne(HelperPollMs)) break;
+                }
+            }
+        }
+    }
+
     private unsafe void RunLoop()
     {
+        if (_client is not null)
+        {
+            RunHelperLoop();
+            return;
+        }
+
         const int BufferSize = 64 * 1024;
         var buffer = new byte[BufferSize];
         var token = _cts.Token;
@@ -157,7 +259,7 @@ public sealed class UsnJournalMonitor : IDisposable
         }
     }
 
-    private const uint MetadataReasons = 0x1 | 0x2 | 0x4 | 0x8000 | Native.USN_REASON_FILE_CREATE;
+    private const uint MetadataReasons = 0x1 | 0x2 | 0x4 | 0x8000 | Native.USN_REASON_FILE_CREATE | Native.USN_REASON_RENAME_NEW_NAME;
     private const uint HardLinkChange = 0x00010000;
     private const uint BasicInfoChange = 0x00008000;
 
@@ -246,6 +348,7 @@ public sealed class UsnJournalMonitor : IDisposable
         }
         if (!_handle.IsInvalid && !_handle.IsClosed)
             _handle.Dispose();
+        _client?.Dispose();
         _cts.Dispose();
     }
 }

@@ -20,6 +20,10 @@ public partial class SettingsWindow : Window
 
     public bool HotkeyChanged { get; private set; }
 
+    public bool ModeSwitchStarted { get; private set; }
+
+    private readonly bool _initialMode;
+
     public bool ExcludedChanged { get; private set; }
 
     public SettingsWindow(AppSettings settings)
@@ -30,6 +34,8 @@ public partial class SettingsWindow : Window
         _initialShowHidden = settings.ShowHiddenSystemItems;
         RemovableCheckBox.IsChecked = settings.IndexRemovableDrives;
         _initialAutoStart = AutoStartManager.IsRegistered();   
+        _initialMode = ModeManager.HelperInstalled();
+        ModeCheckBox.IsChecked = _initialMode;
         AutoStartCheckBox.IsChecked = _initialAutoStart;
         ExcludedBox.Text = string.Join("; ", settings.ExcludedFolders);
         _initialExcluded = NormalizeExcluded(ExcludedBox.Text);
@@ -48,6 +54,7 @@ public partial class SettingsWindow : Window
         AutoStartCheckBox.Click     += (_, _) => ShowToggleNotice(AutoStartCheckBox, _initialAutoStart, "autostart");
         HotkeyCheckBox.Click        += (_, _) => ShowToggleNotice(HotkeyCheckBox, _initialHotkey, "hotkey");
         RestoreSearchCheckBox.Click += (_, _) => ShowToggleNotice(RestoreSearchCheckBox, _initialRestoreSearch, "restore");
+        ModeCheckBox.Click          += (_, _) => ShowToggleNotice(ModeCheckBox, _initialMode, "mode");
 
         PreviewKeyDown += (_, e) =>
         {
@@ -69,6 +76,8 @@ public partial class SettingsWindow : Window
     {
         Title          = Loc.T("settings.title");
         TitleText.Text = Loc.T("settings.title");
+        ModeTitle.Text = Loc.T("settings.mode");
+        ModeDesc.Text  = Loc.T("settings.mode.desc");
         UsbTitle.Text  = Loc.T("settings.usb");
         UsbDesc.Text   = Loc.T("settings.usb.desc");
         TrayTitle.Text = Loc.T("settings.tray");
@@ -157,6 +166,14 @@ public partial class SettingsWindow : Window
             bool ok = autoStart ? AutoStartManager.Register() : AutoStartManager.Unregister();
             if (!ok)
                 InfoDialog.Show(this, Loc.T("common.error"), Loc.T("settings.autostart.fail"));
+        }
+
+        bool mode = ModeCheckBox.IsChecked ?? false;
+        if (mode != _initialMode)
+        {
+            ModeSwitchStarted = ModeManager.StartSwitch(mode);
+            if (!ModeSwitchStarted)
+                InfoDialog.Show(this, Loc.T("settings.title"), Loc.T("settings.mode.fail"));
         }
 
         DialogResult = true;

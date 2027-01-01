@@ -96,7 +96,29 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="1">
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock x:Name="ModeTitle" Text="일반 모드 (권장)"
+                            Foreground="White"
+                            FontSize="13"/>
+                    <TextBlock x:Name="ModeDesc" Text="켤 때 확인창 없이 바로 시작합니다."
+                            Foreground="#888"
+                            FontSize="11"
+                            Margin="0,2,0,0"
+                            TextWrapping="Wrap"/>
+                </StackPanel>
+                <CheckBox Grid.Column="1"
+                        x:Name="ModeCheckBox"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource DarkToggleStyle}"
+                        FocusVisualStyle="{StaticResource BrightFocusVisual}"/>
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
@@ -172,7 +194,7 @@
                     <TextBlock x:Name="AutoStartTitle" Text="Windows 시작 시 자동 실행"
                             Foreground="White"
                             FontSize="13"/>
-                    <TextBlock x:Name="AutoStartDesc" Text="로그인하면 트레이에 자동으로 실행됩니다. (작업 스케줄러 등록, UAC 없음)"
+                    <TextBlock x:Name="AutoStartDesc" Text="로그인하면 트레이에 자동으로 실행됩니다. (UAC 없음)"
                             Foreground="#888"
                             FontSize="11"
                             Margin="0,2,0,0"

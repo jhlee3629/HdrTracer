@@ -29,7 +29,7 @@ A fast file search tool for Windows that finds files on NTFS drives by name.
 - Delete stubborn items — files and folders Explorer cannot handle (names ending with a space or a dot, paths over 260 characters) can be deleted directly. When a delete fails, the reason is shown along with the program holding the file
 - Excluded folders — hide system-ish folders like WinSxS or node_modules from results
 - Remembers your window size & position, column widths, and sort order
-- Lives in the tray + optional "Start with Windows" (via Task Scheduler — no UAC prompt at sign-in, off by default)
+- Lives in the tray + optional "Start with Windows" (no UAC prompt at sign-in, off by default)
 - Global hotkey `Win + Alt + S` — summon the window from any app (press Esc to hide it; can be disabled in Settings)
 - Dark theme, 7 languages: Korean, English, Chinese (Simplified), Japanese, Spanish, German, French (first run follows your Windows display language)
 
@@ -37,15 +37,25 @@ A fast file search tool for Windows that finds files on NTFS drives by name.
 
 - 64-bit Windows (Windows 11)
 - NTFS file system (FAT32 and exFAT are not indexed)
-- Administrator privileges
+- Administrator approval once, during installation
 
-### Why administrator privileges are needed
+### Standard mode and administrator mode
 
 Reading the MFT and USN journal directly requires low-level access to the volume.
-Because of this, a UAC prompt appears each time the app starts.
+You choose how the app gets that access during installation, and you can change it at any time in Settings.
 
-This access is used **only to read** the volume for search indexing.
-The app does not modify or delete any file without an explicit user action.
+| | Standard mode (recommended) | Administrator mode |
+|---|---|---|
+| UAC prompt at startup | None | Every time |
+| Finding files | All files | All files |
+| Deleting system files | Not possible | Possible |
+| Background helper | HdrTracer Helper runs with Windows | Not installed |
+
+The **HdrTracer Helper** is a small Windows service. It only reads the file name list of your drives,
+along with file sizes and dates, and passes it to the app. It never opens or changes file contents and never
+connects to the internet. It is removed when you uninstall HdrTracer or switch to administrator mode.
+
+In both modes, the app does not modify or delete any file without an explicit user action.
 
 ## Installation
 
@@ -118,17 +128,19 @@ settings to include them.
 - Close button behavior (minimize to tray / exit)
 - Show hidden/system items
 - Folder names to exclude from search (e.g. `WinSxS; node_modules`)
-- Start with Windows (registered via Task Scheduler — runs at sign-in without a UAC prompt, off by default)
+- Standard mode on/off (turning it off switches to administrator mode)
+- Start with Windows (runs at sign-in without a UAC prompt, off by default)
 - Global hotkey on/off
 - Restore the last search on startup
 
 ## Privacy & data
 
-- No network communication. File names, paths, and contents are **never sent anywhere**, and no usage/telemetry data is collected. (No internet connection or account required.)
+- File names, paths, and contents are **never sent anywhere**, and no usage/telemetry data is collected. (No internet connection or account required.)
+- The only network access is an update check: when the app starts, it asks GitHub for the latest version number. Nothing about your files is included, and nothing is downloaded or installed automatically.
 - Index and settings are stored **locally only**:
   - Index cache: `%LocalAppData%\HdrTracer\indexes\`
   - Settings: `%LocalAppData%\HdrTracer\settings.json`
-- Deleting the `HdrTracer` folder above after uninstalling removes all stored data.
+- Uninstalling removes the `HdrTracer` folder above, including all stored data.
 
 ## Notes
 

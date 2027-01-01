@@ -602,7 +602,7 @@ internal static class RobustDelete
     private static string HintText(Cause c) => Loc.T(c switch
     {
         Cause.Locked       => "rd.hint.locked",
-        Cause.AccessDenied => "rd.hint.denied",
+        Cause.AccessDenied => HdrTracer.Core.HelperLink.Active ? "rd.hint.deniedStd" : "rd.hint.denied",
         Cause.BadName      => "rd.hint.badname",
         Cause.NotEmpty     => "rd.hint.notempty",
         Cause.Protected    => "rd.hint.protected",

@@ -18,18 +18,23 @@
     <Description>NTFS 파일 검색 도구</Description>
     <Company>HaeDream</Company>
     <Copyright>Copyright © 2026</Copyright>
-    <Version>1.3.7</Version>
-    <AssemblyVersion>1.3.7.0</AssemblyVersion>
-    <FileVersion>1.3.7.0</FileVersion>
+    <Version>1.4.0</Version>
+    <AssemblyVersion>1.4.0.0</AssemblyVersion>
+    <FileVersion>1.4.0.0</FileVersion>
 
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <TieredCompilation>false</TieredCompilation>
+    <StartupObject>HdrTracer.App.EntryPoint</StartupObject>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="Assets\sun.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
   </ItemGroup>
 
   <ItemGroup>

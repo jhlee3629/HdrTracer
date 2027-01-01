@@ -98,6 +98,8 @@ public partial class MainWindow : Window
             historyChild.SizeChanged += (_, _) => PinHistoryPopupAfterLayout();
 
         StateChanged += MainWindow_StateChanged;
+        StateChanged += (_, _) => UpdateHelperPoll();
+        IsVisibleChanged += (_, _) => UpdateHelperPoll();
         ResultsList.PreviewMouseLeftButtonUp += ResultsList_PreviewMouseLeftButtonUp;
         ResultsList.PreviewMouseRightButtonDown += ResultsList_PreviewMouseRightButtonDown;
         ResultsList.LayoutUpdated += (_, _) => { if (_bigSel || _pickedTagsEver) RefreshPickedContainers(); };
@@ -317,6 +319,9 @@ public partial class MainWindow : Window
             RegisterGlobalHotkey();
     }
 
+    private void UpdateHelperPoll()
+        => UsnJournalMonitor.HelperPollMs = IsVisible && WindowState != WindowState.Minimized ? 100 : 500;
+
     private uint _taskbarCreatedMsg;
     private bool _scrollBarSizerAttached;
 
@@ -462,6 +467,7 @@ public partial class MainWindow : Window
     }
 
     private bool _startupInitDone;
+    private UpdateChecker.Release? _pendingUpdate;
 
     public void StartInBackground()
     {
@@ -553,6 +559,34 @@ public partial class MainWindow : Window
             SearchBox.CaretIndex = SearchBox.Text.Length;
             RunSearch();
         }
+
+        _ = CheckForUpdateAsync();
+    }
+
+    private async Task CheckForUpdateAsync()
+    {
+        var release = await UpdateChecker.CheckAsync();
+        if (release is null) return;
+        _pendingUpdate = release;
+        IsVisibleChanged += (_, _) => ShowPendingUpdate();
+        StateChanged += (_, _) => ShowPendingUpdate();
+        Activated += (_, _) => ShowPendingUpdate();
+        ShowPendingUpdate();
+    }
+
+    private void ShowPendingUpdate()
+    {
+        if (_pendingUpdate is null || !IsVisible || WindowState == WindowState.Minimized) return;
+        if (OwnedWindows.Cast<Window>().Any(w => w.IsVisible)) return;
+        var release = _pendingUpdate;
+        _pendingUpdate = null;
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            string message = string.Format(Loc.T("update.msg"), release.Tag, "v" + UpdateChecker.Current.ToString(3));
+            if (!ConfirmDialog.Show(this, Loc.T("update.title"), message, Loc.T("common.yes"), Loc.T("common.no"))) return;
+            try { Process.Start(new ProcessStartInfo(release.Url) { UseShellExecute = true }); }
+            catch { }
+        }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     private System.Windows.Threading.DispatcherTimer? _indexProgressTimer;
@@ -633,7 +667,9 @@ public partial class MainWindow : Window
                 }
             }
 
-            var (idx, journalId, startUsn) = RawMftReader.BuildIndexWithJournalInfo(slot.DriveLetter);
+            var (idx, journalId, startUsn) = HelperLink.Active
+                ? HelperLink.BuildIndex(slot.DriveLetter)
+                : RawMftReader.BuildIndexWithJournalInfo(slot.DriveLetter);
             idx.BuildNgramIndex();   
             slot.Index = idx;
             slot.BuildMs = sw.ElapsedMilliseconds;
@@ -1032,6 +1068,7 @@ public partial class MainWindow : Window
 
         if (!isAuto)
         {
+            _footerNoticeTimer.Stop();
             _footerNoticeUntil = DateTime.MinValue;
             IsSelectAllMode = false;
         }
@@ -2122,7 +2159,7 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private void ResultsList_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    private async void ResultsList_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         // 스크롤바 위에서는 드래그를 시작하지 않는다 (이중 안전장치)
         if (IsOverScrollBar(e.OriginalSource as DependencyObject))
@@ -2149,9 +2186,29 @@ public partial class MainWindow : Window
             if (r.Path.Length > 0) all.Add(r.Path);
 
         bool[] readable;
+        var start = _dragStart;
+        bool waited = false;
         System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
-        try { readable = LimitedUserAccess.CanRead(all); }
+        try
+        {
+            if (all.Count > 1)
+            {
+                var check = Task.Run(() => LimitedUserAccess.CanRead(all));
+                waited = !check.Wait(300);
+                readable = await check;
+            }
+            else
+            {
+                readable = LimitedUserAccess.CanRead(all);
+            }
+        }
         finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+
+        if (waited && (_dragStart != start || System.Windows.Input.Mouse.LeftButton != MouseButtonState.Pressed))
+        {
+            ShowFooterNotice(Loc.T("drag.ready"));
+            return;
+        }
 
         var paths = new List<string>(all.Count);
         for (int i = 0; i < all.Count; i++)
@@ -4362,6 +4419,12 @@ public partial class MainWindow : Window
     {
         var dlg = new SettingsWindow(_settings) { Owner = this };
         var result = dlg.ShowDialog();
+        if (result == true && dlg.ModeSwitchStarted)
+        {
+            _reallyClose = true;
+            Close();
+            return;
+        }
         if (result == true)
         {
             if (dlg.HotkeyChanged || (_settings.GlobalHotkeyEnabled && _globalHotkey?.IsRegistered != true))

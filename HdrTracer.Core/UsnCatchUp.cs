@@ -10,6 +10,9 @@ public static class UsnCatchUp
         if (journalId == 0)
             throw new InvalidOperationException("No journal info in cache");
 
+        if (HelperLink.Active)
+            return ApplyViaHelper(index, driveLetter, journalId, fromUsn);
+
         using var handle = Native.CreateFile(
             $@"\\.\{driveLetter}",
             Native.GENERIC_READ,
@@ -93,6 +96,56 @@ public static class UsnCatchUp
                         changes++;
                         p += rec->RecordLength;
                     }
+                }
+            }
+        }
+
+        foreach (ulong mftRef in refresh)
+            index.RefreshMetadataByMftRef(mftRef);
+
+        return (endUsn, changes);
+    }
+
+    private static unsafe (long NewLastUsn, int Changes) ApplyViaHelper(FileIndex index, string driveLetter, ulong journalId, long fromUsn)
+    {
+        using var client = HelperLink.Connect();
+        var jdata = client.QueryJournal(driveLetter);
+
+        if (jdata.JournalId != journalId)
+            throw new InvalidOperationException("USN Journal ID mismatch");
+
+        if (fromUsn < jdata.LowestValidUsn)
+            throw new InvalidOperationException("Cached USN is too old");
+
+        long currentUsn = fromUsn;
+        long endUsn = jdata.NextUsn;
+        int changes = 0;
+
+        var buffer = new byte[256 * 1024];
+        var refresh = new HashSet<ulong>();
+
+        fixed (byte* outPtr = buffer)
+        {
+            while (currentUsn < endUsn)
+            {
+                int status = client.ReadJournal(driveLetter, journalId, currentUsn, 0xFFFFFFFF, true, buffer, out int bytesReturned);
+                if (status != 0 || bytesReturned < 8) break;
+
+                long newCurrent = *(long*)outPtr;
+                if (newCurrent <= currentUsn) break;
+                currentUsn = newCurrent;
+
+                byte* p = outPtr + 8;
+                byte* end = outPtr + bytesReturned;
+
+                while (p < end)
+                {
+                    var rec = (Native.USN_RECORD_V2*)p;
+                    if (rec->RecordLength == 0) break;
+
+                    ProcessRecord(index, rec, p, refresh);
+                    changes++;
+                    p += rec->RecordLength;
                 }
             }
         }

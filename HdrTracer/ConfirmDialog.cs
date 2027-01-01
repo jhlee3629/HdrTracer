@@ -253,7 +253,7 @@ internal static class DialogTheme
 /// <summary>버튼 글자까지 앱 언어(한/영)를 따르는 확인 대화상자.</summary>
 internal static class ConfirmDialog
 {
-    public static bool Show(System.Windows.Window? owner, string title, string message)
+    public static bool Show(System.Windows.Window? owner, string title, string message, string? okText = null, string? cancelText = null)
     {
         var win = DialogTheme.NewWindow(owner);
 
@@ -280,12 +280,12 @@ internal static class ConfirmDialog
         };
         System.Windows.Controls.Grid.SetRow(btnRow, 2);
 
-        var okBtn = DialogTheme.MakeButton(Loc.T("common.ok"));
+        var okBtn = DialogTheme.MakeButton(okText ?? Loc.T("common.ok"));
         okBtn.IsDefault = true;
         okBtn.Margin = new System.Windows.Thickness(0, 0, 8, 0);
         okBtn.Click += (_, _) => win.DialogResult = true;
 
-        var cancelBtn = DialogTheme.MakeButton(Loc.T("common.cancel"));
+        var cancelBtn = DialogTheme.MakeButton(cancelText ?? Loc.T("common.cancel"));
         cancelBtn.IsCancel = true;
         cancelBtn.Click += (_, _) => win.DialogResult = false;
 

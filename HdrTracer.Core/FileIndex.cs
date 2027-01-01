@@ -862,6 +862,8 @@ public sealed class FileIndex
 
     public bool IsDirectory(int index) => (_entries[index].Flags & FlagDirectory) != 0;
     public bool IsDeleted(int index)   => (_entries[index].Flags & FlagDeleted) != 0;
+    internal ulong MftRefAt(int index) => _entries[index].MftRef;
+    internal ulong ParentRefAt(int index) { int p = _entries[index].ParentIndex; return (uint)p < (uint)_count ? _entries[p].MftRef : ulong.MaxValue; }
 
     public bool IsHiddenSystemEffective(int index)
     {
@@ -958,7 +960,9 @@ public sealed class FileIndex
         }
         int p = _entries[idx].ParentIndex;
         ulong parentRef = (uint)p < (uint)_count ? _entries[p].MftRef : ulong.MaxValue;
-        return MftRecordMeta.TryGet(DriveLetter, mftRef, parentRef, GetNameSpan(idx), out size, out ticks);
+        return HelperLink.Active
+            ? HelperLink.RecordMeta(DriveLetter, mftRef, parentRef, GetNameSpan(idx), out size, out ticks)
+            : MftRecordMeta.TryGet(DriveLetter, mftRef, parentRef, GetNameSpan(idx), out size, out ticks);
     }
 
     public void EnsureMetadata(int index)
